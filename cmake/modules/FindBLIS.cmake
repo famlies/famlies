@@ -2,35 +2,33 @@
 # --------
 #
 # Provides BLIS (https://github.com/flame/blis) as the imported target
-# BLIS::BLIS. There is no CMake package config to find, so this module
-# downloads and builds BLIS itself.
+# BLIS::BLIS. This module downloads and builds BLIS itself: the release that
+# external/versions.cmake pins as FAMLIES_TRACKED_BLIS_RELEASE_*, which must be
+# included first.
 
 if(CMAKE_SCRIPT_MODE_FILE)
-    set(jobs "")
-    if("$ENV{CMAKE_BUILD_PARALLEL_LEVEL}" MATCHES "^[1-9][0-9]*$")
-        set(jobs "-j${CMAKE_MATCH_0}")
-    endif()
-    execute_process(COMMAND "${MAKE_EXE}" ${jobs} ${TARGET}
+  set(jobs "")
+  if("$ENV{CMAKE_BUILD_PARALLEL_LEVEL}" MATCHES "^[1-9][0-9]*$")
+    set(jobs "-j${CMAKE_MATCH_0}")
+  endif()
+  execute_process(COMMAND "${MAKE_EXE}" ${jobs} ${TARGET}
                     WORKING_DIRECTORY "${WORKDIR}"
                     RESULT_VARIABLE result)
-    if(result)
-        message(FATAL_ERROR
+  if(result)
+    message(FATAL_ERROR
                 "BLIS: '${MAKE_EXE} ${jobs} ${TARGET}' failed (${result})")
-    endif()
-    return()
+  endif()
+  return()
 endif()
 
 if(TARGET BLIS::BLIS)
-    return()
+  return()
 endif()
 
 include(ExternalProject)
 include(FetchContent)
 include(FindPackageHandleStandardArgs)
 
-set(BLIS_RELEASE "2.1")
-set(BLIS_SHA256
-    "901752ec596cd63421ea45a6a06a9f34491cf5ae01cea412ece05f97a2690a96")
 set(BLIS_CONFNAME "auto"
     CACHE STRING "BLIS sub-configuration (confname passed to configure)")
 set(BLIS_CONFIGURE_OPTIONS ""
@@ -41,12 +39,12 @@ foreach(_blis_reserved IN ITEMS --prefix --exec-prefix --libdir --includedir
                                --enable-shared --disable-shared
                                --enable-static --disable-static
                                CC CXX AR RANLIB)
-    if(BLIS_CONFIGURE_OPTIONS MATCHES "(^|;)${_blis_reserved}")
-        message(FATAL_ERROR
+  if(BLIS_CONFIGURE_OPTIONS MATCHES "(^|;)${_blis_reserved}")
+    message(FATAL_ERROR
                 "BLIS_CONFIGURE_OPTIONS must not contain '${_blis_reserved}': "
                 "this module sets the install paths, static linkage and build "
                 "tools itself.")
-    endif()
+  endif()
 endforeach()
 
 # BLIS needs pthread whatever its threading model, and a static archive does
@@ -64,24 +62,24 @@ set(_blis_make ${CMAKE_COMMAND} "-DMAKE_EXE=${BLIS_MAKE_EXECUTABLE}"
 set(_blis_script -P "${CMAKE_CURRENT_LIST_FILE}")
 
 FetchContent_Declare(blis
-    URL "https://github.com/flame/blis/archive/refs/tags/${BLIS_RELEASE}.tar.gz"
-    URL_HASH SHA256=${BLIS_SHA256}
+    URL "${FAMLIES_TRACKED_BLIS_RELEASE_URL}"
+    URL_HASH SHA256=${FAMLIES_TRACKED_BLIS_RELEASE_SHA256}
     DOWNLOAD_NO_PROGRESS TRUE)
 FetchContent_MakeAvailable(blis)
 
 file(READ "${blis_SOURCE_DIR}/build/version" BLIS_VERSION)
 string(STRIP "${BLIS_VERSION}" BLIS_VERSION)
 
-set(_blis_sha256 "${BLIS_SHA256}")
+set(_blis_sha256 "${FAMLIES_TRACKED_BLIS_RELEASE_SHA256}")
 if(FETCHCONTENT_SOURCE_DIR_BLIS)
-    set(_blis_sha256 "")
+  set(_blis_sha256 "")
 endif()
 
 # What the stamp records about the library being built. The hash identifies a
 # downloaded archive; a tree supplied through FETCHCONTENT_SOURCE_DIR_BLIS has
 # its hash blanked above, so only the path distinguishes it.
-set(BLIS_BUILD_DIR "${CMAKE_BINARY_DIR}/_deps/blis-build")
-set(BLIS_STAMP_FILE "${CMAKE_BINARY_DIR}/_deps/blis-ep/blis-provisioning.stamp")
+set(BLIS_BUILD_DIR "${FETCHCONTENT_BASE_DIR}/blis-build")
+set(BLIS_STAMP_FILE "${FETCHCONTENT_BASE_DIR}/blis-ep/blis-provisioning.stamp")
 set(_blis_stamp "version=${BLIS_VERSION}
 sha256=${_blis_sha256}
 source=${blis_SOURCE_DIR}
@@ -97,15 +95,15 @@ options=${BLIS_CONFIGURE_OPTIONS}
 # directory too.
 set(_blis_stamp_old "")
 if(EXISTS "${BLIS_STAMP_FILE}")
-    file(READ "${BLIS_STAMP_FILE}" _blis_stamp_old)
+  file(READ "${BLIS_STAMP_FILE}" _blis_stamp_old)
 endif()
 if(NOT _blis_stamp_old STREQUAL _blis_stamp)
-    file(REMOVE_RECURSE "${BLIS_BUILD_DIR}")
-    file(WRITE "${BLIS_STAMP_FILE}" "${_blis_stamp}")
+  file(REMOVE_RECURSE "${BLIS_BUILD_DIR}")
+  file(WRITE "${BLIS_STAMP_FILE}" "${_blis_stamp}")
 endif()
 
 # Real paths: <INSTALL_DIR> is substituted in ExternalProject commands only.
-set(BLIS_PREFIX "${CMAKE_BINARY_DIR}/_deps/blis-install")
+set(BLIS_PREFIX "${FETCHCONTENT_BASE_DIR}/blis-install")
 set(BLIS_INCLUDE_DIR "${BLIS_PREFIX}/include/blis")
 
 set(BLIS_LIBRARY
@@ -117,7 +115,7 @@ find_package_handle_standard_args(BLIS
     VERSION_VAR   BLIS_VERSION)
 
 if(BLIS_FOUND)
-    ExternalProject_Add(blis_external
+  ExternalProject_Add(blis_external
         # Already on disk; the empty commands keep a future GIT_* argument
         # from refetching it.
         SOURCE_DIR          "${blis_SOURCE_DIR}"
@@ -125,7 +123,7 @@ if(BLIS_FOUND)
         UPDATE_COMMAND      ""
         # Set explicitly, or the build tree would land under PREFIX beside
         # the logs.
-        PREFIX              "${CMAKE_BINARY_DIR}/_deps/blis-ep"
+        PREFIX              "${FETCHCONTENT_BASE_DIR}/blis-ep"
         BINARY_DIR          "${BLIS_BUILD_DIR}"
         INSTALL_DIR         "${BLIS_PREFIX}"
         # Runs in <BINARY_DIR>; confname has to come last.
@@ -147,22 +145,22 @@ if(BLIS_FOUND)
         LOG_INSTALL         TRUE
         LOG_OUTPUT_ON_FAILURE TRUE)
 
-    # Every step, not just configure.
-    foreach(step configure build install)
-        ExternalProject_Add_StepDependencies(blis_external ${step}
+  # Every step, not just configure.
+  foreach(step configure build install)
+    ExternalProject_Add_StepDependencies(blis_external ${step}
                                              "${BLIS_STAMP_FILE}")
-    endforeach()
+  endforeach()
 
-    # An imported include directory must exist before generation.
-    file(MAKE_DIRECTORY "${BLIS_INCLUDE_DIR}")
+  # An imported include directory must exist before generation.
+  file(MAKE_DIRECTORY "${BLIS_INCLUDE_DIR}")
 
-    add_library(BLIS::BLIS STATIC IMPORTED GLOBAL)
-    set_target_properties(BLIS::BLIS PROPERTIES
+  add_library(BLIS::BLIS STATIC IMPORTED GLOBAL)
+  set_target_properties(BLIS::BLIS PROPERTIES
         IMPORTED_LOCATION             "${BLIS_LIBRARY}"
         INTERFACE_INCLUDE_DIRECTORIES "${BLIS_INCLUDE_DIR}")
-    target_link_libraries(BLIS::BLIS INTERFACE Threads::Threads m)
-    # Otherwise nothing triggers the build.
-    add_dependencies(BLIS::BLIS blis_external)
+  target_link_libraries(BLIS::BLIS INTERFACE Threads::Threads m)
+  # Otherwise nothing triggers the build.
+  add_dependencies(BLIS::BLIS blis_external)
 endif()
 
 mark_as_advanced(BLIS_MAKE_EXECUTABLE BLIS_INCLUDE_DIR BLIS_LIBRARY)
