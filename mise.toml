@@ -1,0 +1,180 @@
+[tools]
+clang-format = "23.1.7"
+cmake = "latest"
+'github:cppalliance/mrdocs' = "latest"
+'github:rust-lang/mdBook' = "latest"
+
+[tasks.docs]
+description = """
+Build, watch or serve the docs, after generating the API reference if asked; \
+or check the API docs for MrDocs warnings"""
+dir = "{{config_root}}/docs"
+usage = '''
+arg "[compile_commands]" \
+    help="Generate the API reference (or --check) from this \
+          compile_commands.json: absolute, or relative to the project root \
+          (to the build directory with --preset)"
+flag "-a --api" \
+    help="Generate the API reference first, from the compile_commands.json \
+          in the build directory of --preset or vars.cmake_preset, else the \
+          project root's"
+flag "--preset <preset_name>" \
+    help="Generate the API reference (or --check) from the build directory \
+          of this CMake configure preset"
+flag "-w --watch" help="Rebuild on changes, without serving"
+flag "-s --serve" help="Serve with live reload; rebuilds on changes too"
+flag "-p --port <port>" help="Port to serve on, 3000 if not given; implies --serve"
+flag "-o --open" help="Open the docs in the default browser"
+flag "-c --check" \
+    help="Only report MrDocs warnings on the API docs, from the same \
+          compile_commands.json as --api; builds and writes nothing"
+flag "--strict" help="Fail on any MrDocs warning; implies --check"
+'''
+# build_dir is the binaryDir of CMakePresets.json, out/<preset>/build: no
+# CMake command reports it, so it is repeated here.
+run = '''
+{% set file = usage.compile_commands | default(value="") %}
+{% set preset = usage.preset | default(value="") %}
+{% set check = usage.check or usage.strict %}
+{% if check and (usage.api or usage.watch or usage.serve or usage.port
+                 or usage.open) %}
+{{ throw(message="--check builds nothing: drop --api, --watch, --serve, "
+          ~ "--port and --open") }}
+{% endif %}
+{% if check or usage.api or file or preset %}
+{% if not preset and not file %}
+{% set preset = vars.cmake_preset | default(value="") %}
+{% endif %}
+{% if not file %}{% set file = "compile_commands.json" %}{% endif %}
+{% set build_dir = [config_root, "out", preset, "build"] | join_path %}
+{% set in_build_dir = preset and file is not starting_with(pat="/") %}
+{% if file is starting_with(pat="/") %}
+{% set cc = file %}
+{% elif preset %}
+{% set cc = [build_dir, file] | join_path %}
+{% else %}
+{% set cc = [config_root, file] | join_path %}
+{% endif %}
+if [ ! -f {{ cc | quote }} ]; then
+  echo "docs: no such file: "{{ cc | quote }} >&2
+{% if in_build_dir %}
+  if [ -d {{ build_dir | quote }} ]; then
+    :
+  elif cmake -S {{ config_root | quote }} --list-presets=configure \
+      2>/dev/null | grep -qF '"{{ preset }}"'; then
+    echo "docs: configure it first: cmake --preset "{{ preset | quote }} >&2
+  else
+    echo "docs: no such configure preset: "{{ preset | quote }} >&2
+  fi
+{% endif %}
+  exit 1
+fi
+{% if check %}
+exec mise run docs:check {{ cc | quote }}{% if usage.strict %} --strict{% endif %}
+{% else %}
+mise run docs:api {{ cc | quote }}
+{% endif %}
+{% endif %}
+{% set port = usage.port | default(value="") %}
+{% if check %}
+{% elif usage.serve or port %}
+exec mdbook serve -n 127.0.0.1 -p {% if port %}{{ port }}{% else %}3000{% endif %}
+{%- if usage.open %} --open{% endif %}
+{% elif usage.watch %}
+exec mdbook watch{% if usage.open %} --open{% endif %}
+{% else %}
+exec mise run docs:book{% if usage.open %} --open{% endif %}
+{% endif %}
+'''
+
+[tasks."docs:book"]
+description = "Build the docs, with the API reference if it was generated"
+hide = true
+dir = "{{config_root}}/docs"
+usage = '''
+flag "-o --open" help="Open the docs in the default browser"
+'''
+run = "mdbook build{% if usage.open %} --open{% endif %}"
+
+[tasks."docs:api"]
+description = "Generate the API reference from a compile_commands.json"
+hide = true
+dir = "{{config_root}}/docs"
+usage = '''
+arg "<compile_commands>" help="Absolute path to a compile_commands.json"
+'''
+# MrDocs does not remove pages of symbols that are gone, so reference/ is
+# emptied first. It is git-ignored from inside: `mdbook serve` skips what the
+# repository's .gitignore ignores, and it has to watch this folder.
+run = '''
+{% set cc = usage.compile_commands %}
+{% if cc is not starting_with(pat="/") %}
+{{ throw(message="not an absolute path: " ~ cc) }}
+{% endif %}
+{% if cc is not file %}{{ throw(message="no such file: " ~ cc) }}{% endif %}
+rm -rf reference
+mkdir reference
+echo '*' > reference/.gitignore
+mrdocs --config=mrdocs.yml --compilation-database={{ cc | quote }}
+'''
+
+[tasks."docs:check"]
+description = "Report MrDocs warnings on the API docs, writing nothing"
+hide = true
+dir = "{{config_root}}/docs"
+usage = '''
+arg "<compile_commands>" help="Absolute path to a compile_commands.json"
+flag "--strict" help="Fail on any MrDocs warning"
+'''
+# The noop generator extracts the symbols, so MrDocs reports its warnings, and
+# writes no output.
+run = '''
+{% set cc = usage.compile_commands %}
+{% if cc is not starting_with(pat="/") %}
+{{ throw(message="not an absolute path: " ~ cc) }}
+{% endif %}
+{% if cc is not file %}{{ throw(message="no such file: " ~ cc) }}{% endif %}
+mrdocs --config=mrdocs.yml --compilation-database={{ cc | quote }} \
+  --generator=noop{% if usage.strict %} --warn-as-error{% endif %}
+'''
+
+[tasks.pre-commit]
+description = "Format the staged C and C++ files with clang-format and stage them"
+dir = "{{config_root}}"
+quiet = true
+# Run by the git pre-commit hook (mise generate git-pre-commit --write). It
+# checks what is staged, not the working tree. A file that needs formatting
+# and also has unstaged changes stops the commit, since staging it again would
+# commit those changes too.
+run = '''
+set -eu
+staged=$(git diff --cached --name-only --diff-filter=ACMR -- \
+  '*.c' '*.cc' '*.cpp' '*.cxx' '*.h' '*.hh' '*.hpp' '*.hxx')
+[ -n "$staged" ] || exit 0
+format=
+partial=
+while IFS= read -r f; do
+  if ! git show ":$f" \
+      | clang-format --assume-filename="$f" --dry-run --Werror 2>/dev/null; then
+    if git diff --quiet -- "$f"; then
+      format="$format$f
+"
+    else
+      partial="$partial  $f
+"
+    fi
+  fi
+done <<EOF2
+$staged
+EOF2
+if [ -n "$partial" ]; then
+  printf 'pre-commit: these files need formatting but also have unstaged changes;\n' >&2
+  printf 'stage or stash those changes, then commit again:\n%s' "$partial" >&2
+  exit 1
+fi
+printf '%s' "$format" | while IFS= read -r f; do
+  clang-format -i -- "$f"
+  git add -- "$f"
+  echo "pre-commit: formatted $f"
+done
+'''

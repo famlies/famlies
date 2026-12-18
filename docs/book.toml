@@ -1,0 +1,36 @@
+[book]
+title = "FAMLIES"
+language = "en"
+# The dir with book content, relative to this file.
+src = "src"
+
+[build]
+# Output goes to the default build-dir, 'book/' (git-ignored). Fail on a
+# SUMMARY.md entry with no page instead of creating an empty one.
+create-missing = false
+
+# Rebuild under `mdbook serve` when the API 'reference/' (git-ignored) is
+# regenerated. Fine while it does not exist yet.
+extra-watch-dirs = ["reference"]
+
+# Adds the API reference from 'reference/' after the book's pages, on every
+# build; leaves the book as it is while 'reference/' does not exist.
+[preprocessor.reference]
+command = "python3 mdbook-reference.py"
+
+[output.html]
+# Where the site is served from on GitHub Pages; only the 404 page uses it.
+site-url = "/famlies/"
+default-theme = "rust"
+preferred-dark-theme = "coal"
+# Its MathJax is version 2; theme/head.hbs loads version 4 instead, which
+# typesets the math in doc comments and in the book's pages.
+mathjax-support = false
+# No chapter numbers in the sidebar; it still nests.
+no-section-label = true
+# Sidebar sections fold; only the top level starts open.
+fold.enable = true
+fold.level = 1
+
+[output.html.print]
+enable = false

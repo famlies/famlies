@@ -1,0 +1,50 @@
+<script>
+    // Offer only these themes, besides Auto: the light and dark ones of
+    // book.toml. A saved choice of another theme is forgotten before the page
+    // is themed, so Auto applies instead.
+    (function () {
+        const themes = ["rust", "coal"];
+        try {
+            const saved = localStorage.getItem("mdbook-theme");
+            if (saved && !themes.includes(saved.replace(/^"|"$/g, ""))) {
+                localStorage.removeItem("mdbook-theme");
+            }
+        } catch (e) { }
+        // Removed rather than hidden: the menu's arrow keys move to the
+        // neighbouring entry, hidden or not.
+        document.addEventListener("DOMContentLoaded", function () {
+            document.querySelectorAll("#mdbook-theme-list button.theme")
+                .forEach(function (button) {
+                    const theme = button.id.replace("mdbook-theme-", "");
+                    if (theme !== "default_theme" && !themes.includes(theme)) {
+                        button.parentElement.remove();
+                    }
+                });
+        });
+    })();
+</script>
+<script>
+    // Typesets, in the STIX Two font, the \(...\) and \[...\] that MrDocs
+    // writes from $...$ in doc comments, and $...$ and $$...$$ in the book's
+    // own pages.
+    window.MathJax = {
+        tex: {
+            inlineMath: [["$", "$"], ["\\(", "\\)"]],
+        },
+        output: { font: "mathjax-stix2" },
+        // No speech, Braille or explorer, which bring the help icon and
+        // dialog and load the speech engine; screen readers read hidden
+        // MathML instead. With the menu loaded, its settings are what count.
+        options: {
+            menuOptions: {
+                settings: {
+                    enrich: false,
+                    speech: false,
+                    braille: false,
+                    assistiveMml: true,
+                },
+            },
+        },
+    };
+</script>
+<script defer src="https://cdn.jsdelivr.net/npm/mathjax@4/tex-chtml-nofont.js"></script>

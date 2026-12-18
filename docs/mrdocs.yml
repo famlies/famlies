@@ -1,0 +1,20 @@
+# Paths are relative to this file. The compilation database is given on the
+# command line, since build trees are local.
+source-root: ..
+input:
+  - ../famlies
+exclude:
+  - ../famlies/blis/detail
+include-symbols:
+  - 'famlies::**'
+implementation-defined:
+  - 'famlies::**::detail'
+# The libc++ bundled with MrDocs, not the system's: on Linux that would be
+# libstdc++, which may not have all feature support used by this project.
+use-system-stdlib: false
+generator: html
+multipage: true
+# Its page wrapper makes each page a fragment for mdBook (mdbook-reference.py).
+addons-supplemental:
+  - mrdocs-addons
+output: reference

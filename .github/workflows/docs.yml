@@ -1,0 +1,70 @@
+name: Docs
+
+# Builds the docs, with the API reference, for pull requests; builds and
+# publishes them to GitHub Pages on a push to feature/blis-api.
+on:
+  push:
+    branches: [feature/blis-api]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to a pull request replaces its build; a deploying run finishes.
+concurrency:
+  group: docs-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-26.04
+    env:
+      # Only the docs tools are needed; the formatter is for commits.
+      MISE_DISABLE_TOOLS: clang-format
+      # Reaches BLIS's make, which --parallel does not.
+      CMAKE_BUILD_PARALLEL_LEVEL: 4
+      # The newest Clang on the runner.
+      CC: clang-22
+      CXX: clang++-22
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: jdx/mise-action@v5
+
+      # MrDocs needs a compilation database and blis.h, which only exists once
+      # BLIS is built. The generic configuration builds fastest, and the API
+      # it declares is the same as any other's.
+      - name: Configure
+        run: >
+          cmake -S . -B build
+          -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+          -DBLIS_CONFNAME=generic
+
+      - name: Build BLIS
+        run: cmake --build build --target blis_external
+
+      - name: Build the docs
+        run: mise run docs build/compile_commands.json
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: docs/book
+
+  deploy:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/feature/blis-api'
+    needs: build
+    runs-on: ubuntu-26.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    # One deployment at a time, and a running one is not cancelled.
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

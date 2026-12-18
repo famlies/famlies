@@ -1,0 +1,8 @@
+{{! Replaces MrDocs's page wrapper (no <html>, <head> or styles). The data-*
+    attributes tell mdbook-reference.py where the page goes in the book:
+    overloads point at the namespace as their parent, so an overload set lists
+    its members. }}
+<div class="mrdocs-page" data-id="{{symbol.id}}" data-kind="{{symbol.kind}}" data-name="{{symbol.name}}" data-parent="{{symbol.parent}}"{{#if (eq symbol.kind "overloads")}} data-overloads="{{#each symbol.members}}{{this}} {{/each}}"{{/if}}>
+<h1>{{> symbol/qualified-name-title symbol }}</h1>
+{{{contents}}}
+</div>

@@ -1,1 +1,6 @@
 out/
+mise*.local.toml
+.mise*.local.toml
+
+# mdBook output
+docs/book
