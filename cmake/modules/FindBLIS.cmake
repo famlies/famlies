@@ -38,14 +38,34 @@ set(BLIS_CONFIGURE_OPTIONS ""
 foreach(_blis_reserved IN ITEMS --prefix --exec-prefix --libdir --includedir
                                --enable-shared --disable-shared
                                --enable-static --disable-static
+                               --enable-tls --disable-tls
                                CC CXX AR RANLIB)
   if(BLIS_CONFIGURE_OPTIONS MATCHES "(^|;)${_blis_reserved}")
     message(FATAL_ERROR
                 "BLIS_CONFIGURE_OPTIONS must not contain '${_blis_reserved}': "
-                "this module sets the install paths, static linkage and build "
-                "tools itself.")
+                "this module sets the install paths, static linkage, "
+                "thread-local storage and build tools itself.")
   endif()
 endforeach()
+
+# famlies needs BLIS built with thread-local storage, which --enable-tls only
+# asks for: BLIS marks its thread-local variables __thread under the compilers
+# below and leaves them shared globals under any other.
+include(CheckCSourceCompiles)
+check_c_source_compiles([[
+#if defined(__GNUC__) || defined(__clang__)
+#elif defined(__ICC) || defined(__IBMC__)
+#else
+#error "BLIS does not use thread-local storage with this compiler"
+#endif
+int main(void) { return 0; }
+]] BLIS_C_COMPILER_SUPPORTS_TLS)
+if(NOT BLIS_C_COMPILER_SUPPORTS_TLS)
+  message(FATAL_ERROR
+              "BLIS: famlies needs BLIS built with thread-local storage, which "
+              "BLIS uses only with GCC, Clang, ICC or XL C, not with "
+              "${CMAKE_C_COMPILER_ID}.")
+endif()
 
 # BLIS needs pthread whatever its threading model, and a static archive does
 # not carry one.
@@ -130,6 +150,7 @@ if(BLIS_FOUND)
         CONFIGURE_COMMAND   <SOURCE_DIR>/configure
                             --prefix=<INSTALL_DIR>
                             --disable-shared
+                            --enable-tls
                             ${BLIS_CONFIGURE_OPTIONS}
                             CC=${CMAKE_C_COMPILER}
                             CXX=${CMAKE_CXX_COMPILER}

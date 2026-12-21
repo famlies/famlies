@@ -13,11 +13,12 @@
 // Each operand gets one invalid_operand() check, which runs every check of an
 // operand on its own (strides, then data), so none can be left out.
 //
-// One check is not about the arguments: unbuilt_thread_impl() checks the
-// threading implementation requested of BLIS on the calling thread, which
-// every Level 3 operation uses.
+// One check is about the runtime rather than the operands:
+// unbuilt_thread_impl() checks the threading implementation a Level 3
+// operation will use, its runtime's or else the calling thread's.
 
 #include <famlies/blis/operand.hpp>
+#include <famlies/blis/runtime.hpp>
 #include <famlies/blis/types.hpp>
 #include <famlies/error.hpp>
 
@@ -160,14 +161,19 @@ constexpr bool thread_impl_built(::timpl_t ti) noexcept
 }
 
 /// An internal error unless BLIS was built with the threading implementation
-/// requested of it on the calling thread, through `BLIS_THREAD_IMPL` or
-/// `bli_thread_set_thread_impl`. A Level 3 operation launches its threads
-/// with that implementation, even for one thread. BLIS's own check of it is
-/// off with its argument checks (see detail/object.hpp), and without it an
+/// a Level 3 operation will use: the runtime's, or for a default runtime the
+/// one requested on the calling thread, through `BLIS_THREAD_IMPL` or
+/// `bli_thread_set_thread_impl`. The operation launches its threads with that
+/// implementation, even for one thread. BLIS's own check of it is off with
+/// its argument checks (see detail/object.hpp), and without it an
 /// implementation BLIS was not built with crashes the process.
-inline std::optional<error> unbuilt_thread_impl(literal operation) noexcept
+inline std::optional<error> unbuilt_thread_impl(literal operation,
+                                                const runtime& rt) noexcept
 {
-    if (thread_impl_built(::bli_thread_get_thread_impl()))
+    const ::rntm_t* r = rntm(rt);
+    const ::timpl_t ti = r != nullptr ? ::bli_rntm_thread_impl(r)
+                                      : ::bli_thread_get_thread_impl();
+    if (thread_impl_built(ti))
         return std::nullopt;
     return error::contract(errc::internal, operation, "thread_impl");
 }

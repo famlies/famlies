@@ -5,6 +5,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
+#include <cstddef>
 #include <format>
 #include <string>
 #include <string_view>
@@ -237,4 +238,107 @@ TEST_CASE("Level 3 operations reject a threading implementation BLIS lacks",
                      vector<double>(x.data(), 2),
                      0.0,
                      vector<double>(y.data(), 2)));
+}
+
+namespace
+{
+
+/// Whether each Level 3 operation succeeded, and what it left in its output.
+struct level3_outcome
+{
+    std::array<famlies::result<>, 11> results;
+    std::array<std::array<double, 4>, 11> outputs;
+};
+
+/// Runs every Level 3 operation with `rt`, each on fresh 2 x 2 operands.
+level3_outcome run_level3(const blis::runtime& rt)
+{
+    using blis::diag;
+    using blis::side;
+    using blis::uplo;
+
+    static constexpr std::array<double, 4> abuf{4, 1, 2, 3};
+    static constexpr std::array<double, 4> bbuf{5, 6, 7, 8};
+    const matrix<const double> a(abuf.data(), 2, 2);
+    const matrix<const double> b(bbuf.data(), 2, 2);
+    const auto tri = blis::triangular(a, uplo::lower, diag::non_unit);
+
+    level3_outcome out;
+    out.outputs.fill({1, 2, 3, 4});
+    const auto c = [&](std::size_t i)
+    { return matrix<double>(out.outputs[i].data(), 2, 2); };
+    out.results = {
+        blis::gemm(1.0, a, b, 0.5, c(0), rt),
+        blis::gemmt(1.0, a, b, 0.5, blis::triangle(c(1), uplo::lower), rt),
+        blis::trsm<side::left>(1.0, tri, c(2), rt),
+        blis::trmm<side::left>(1.0, tri, c(3), rt),
+        blis::trmm3<side::left>(1.0, tri, b, 0.5, c(4), rt),
+        blis::symm<side::left>(1.0,
+                               blis::symmetric(a, uplo::lower),
+                               b,
+                               0.5,
+                               c(5),
+                               rt),
+        blis::hemm<side::left>(1.0,
+                               blis::hermitian(a, uplo::lower),
+                               b,
+                               0.5,
+                               c(6),
+                               rt),
+        blis::syrk(1.0, a, 0.5, blis::symmetric(c(7), uplo::lower), rt),
+        blis::herk(1.0, a, 0.5, blis::hermitian(c(8), uplo::lower), rt),
+        blis::syr2k(1.0, a, b, 0.5, blis::symmetric(c(9), uplo::lower), rt),
+        blis::her2k(1.0, a, b, 0.5, blis::hermitian(c(10), uplo::lower), rt),
+    };
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("Level 3 operations use their runtime's threading implementation",
+          "[error]")
+{
+    using blis::runtime;
+    using blis::thread_impl;
+    using famlies::errc;
+
+    const ::timpl_t unbuilt = unbuilt_thread_impl();
+    if (unbuilt == BLIS_SINGLE)
+        SKIP("BLIS was built with every threading implementation");
+    const level3_outcome expected = run_level3(runtime{});
+    for (const auto& r : expected.results) REQUIRE(r);
+
+    SECTION("one BLIS lacks is rejected, whatever the calling thread's is")
+    {
+        const level3_outcome got =
+            run_level3(runtime::threads(1, static_cast<thread_impl>(unbuilt)));
+        for (std::size_t i = 0; i < got.results.size(); ++i)
+        {
+            CAPTURE(i);
+            REQUIRE_FALSE(got.results[i]);
+            CHECK(got.results[i].error().code() == errc::internal);
+            CHECK(std::string(got.results[i].error().subject())
+                  == "thread_impl");
+            CHECK(got.outputs[i] == std::array<double, 4>{1, 2, 3, 4});
+        }
+    }
+
+    SECTION("one BLIS has is used, whatever the calling thread's is")
+    {
+        // Without the runtime reaching BLIS, each of these would crash.
+        const thread_impl_guard guard;
+        ::bli_thread_set_thread_impl(unbuilt);
+        for (const runtime& rt : {runtime::threads(1, thread_impl::single),
+                                  runtime::threads(2),
+                                  runtime::ways(1, 2, 1, 1)})
+        {
+            const level3_outcome got = run_level3(rt);
+            for (std::size_t i = 0; i < got.results.size(); ++i)
+            {
+                CAPTURE(i);
+                CHECK(got.results[i]);
+                CHECK(got.outputs[i] == expected.outputs[i]);
+            }
+        }
+    }
 }

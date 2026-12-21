@@ -18,6 +18,16 @@
 
 #include <blis.h>
 
+// BLIS keeps its error-checking level per thread only when built with
+// thread-local storage. Without it the level is one unguarded global, which
+// disable_blis_checks writes from every thread, and turning checks off on one
+// thread would turn them off on all of them. This sees only how BLIS was
+// configured; BLIS also leaves out TLS under compilers other than GCC, Clang,
+// ICC and XL C, which FindBLIS rejects.
+#ifndef BLIS_ENABLE_TLS
+#error "famlies needs BLIS built with thread-local storage (TLS)"
+#endif
+
 #include <cstddef>
 #include <type_traits>
 #include <utility>

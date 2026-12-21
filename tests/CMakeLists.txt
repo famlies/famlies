@@ -14,6 +14,7 @@ add_executable(famlies_tests
     blis/types.cpp
     blis/operand.cpp
     blis/error.cpp
+    blis/runtime.cpp
     blis/level1.cpp
     blis/level2.cpp
     blis/level3.cpp)

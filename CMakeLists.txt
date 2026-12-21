@@ -25,6 +25,7 @@ target_sources(famlies INTERFACE
     famlies/blis/error.hpp
     famlies/blis/types.hpp
     famlies/blis/operand.hpp
+    famlies/blis/runtime.hpp
     famlies/blis/detail/check.hpp
     famlies/blis/detail/object.hpp
     famlies/blis/detail/vectors.hpp
