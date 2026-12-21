@@ -138,6 +138,58 @@ mrdocs --config=mrdocs.yml --compilation-database={{ cc | quote }} \
   --generator=noop{% if usage.strict %} --warn-as-error{% endif %}
 '''
 
+[tasks.example]
+description = "Build and run an example"
+dir = "{{config_root}}"
+usage = '''
+arg "<name>" \
+    help="The example: its source in examples/ without .cpp, e.g. level1"
+arg "[args]..." var=#true double_dash="automatic" \
+    help="Arguments for the example; after -- if one could be taken for \
+          this task's own, such as --preset"
+flag "--preset <preset_name>" \
+    help="Build and run it in the build directory of this CMake configure \
+          preset; vars.cmake_preset if not given"
+'''
+# build_dir is the binaryDir of CMakePresets.json, out/<preset>/build, as in
+# the docs task.
+run = '''
+{% set preset = usage.preset | default(value="") %}
+{% if not preset %}
+{% set preset = vars.cmake_preset | default(value="") %}
+{% endif %}
+{% if not preset %}
+{{ throw(message="no build directory: pass --preset, or set vars.cmake_preset") }}
+{% endif %}
+{% set build_dir = [config_root, "out", preset, "build"] | join_path %}
+set -eu
+name={{ usage.name | quote }}
+build_dir={{ build_dir | quote }}
+case $name in
+  '' | *[!A-Za-z0-9_]*) found= ;;
+  *) [ -f "examples/$name.cpp" ] && found=1 || found= ;;
+esac
+if [ -z "$found" ]; then
+  echo "example: no such example: $name" >&2
+  printf 'example: one of:' >&2
+  for f in examples/*.cpp; do f=${f#examples/}; printf ' %s' "${f%.cpp}" >&2; done
+  echo >&2
+  exit 1
+fi
+if [ ! -d "$build_dir" ]; then
+  echo "example: configure it first: cmake --preset "{{ preset | quote }} >&2
+  exit 1
+fi
+if [ ! -d "$build_dir/examples" ]; then
+  echo "example: examples are not built in $build_dir;" \
+       "configure it with -DFAMLIES_BUILD_EXAMPLES=ON" >&2
+  exit 1
+fi
+cmake --build "$build_dir" --target "famlies_example_$name"
+exec "$build_dir/examples/famlies_example_$name"
+{%- for arg in usage.args | default(value=[]) %} {{ arg | quote }}{% endfor %}
+'''
+
 [tasks.pre-commit]
 description = "Format the staged C and C++ files with clang-format and stage them"
 dir = "{{config_root}}"
