@@ -1242,6 +1242,9 @@ template <vector_operand X>
 /// $\lVert A \rVert_F = \sqrt{\sum_{ij} |a_{ij}|^2}$, for a general or
 /// triangular $A$ (only its triangle, with ones on the diagonal if it is
 /// unit).
+/// If `a` is unit triangular, it must be square and its offset 0, or this
+/// returns @ref errc::not_square or @ref errc::offset_mismatch: otherwise BLIS
+/// takes the wrong elements to be ones.
 /// @param a The matrix, transposed and/or conjugated or not.
 /// @return The norm, in the @ref real_t of `a`'s elements,
 /// @ref errc::invalid_stride if `a`'s strides are not ones BLIS can use (see
@@ -1254,6 +1257,16 @@ requires detail::level1_matrix_operand<A>
     const auto ar = as_matrix_ref(a);
     if (auto e = detail::invalid_operand("norm_f", "a", ar.view()))
         return std::unexpected(*e);
+    // With a unit diagonal, BLIS takes the first or last element of each
+    // column (or row) to be the one on the diagonal, which an offset or a
+    // shape that is not square breaks (frame/util/bli_util_unb_var1.c).
+    if (ar.diagonal() == diag::unit)
+    {
+        if (auto e = detail::not_square("norm_f", "a", ar.rows(), ar.cols()))
+            return std::unexpected(*e);
+        if (auto e = detail::nonzero_offset("norm_f", "a", ar))
+            return std::unexpected(*e);
+    }
     real_t<typename matrix_ref_t<A>::value_type> norm{};
     const ::obj_t ao = detail::object(ar);
     const ::obj_t no = detail::scalar_object(&norm);
@@ -1284,6 +1297,9 @@ template <vector_operand X>
 /// The 1-norm of `a`, its largest column sum
 /// $\lVert A \rVert_1 = \max_j \sum_i |a_{ij}|$, for a general or triangular
 /// $A$ (only its triangle, with ones on the diagonal if it is unit).
+/// If `a` is unit triangular, it must be square and its offset 0, or this
+/// returns @ref errc::not_square or @ref errc::offset_mismatch: otherwise BLIS
+/// takes the wrong elements to be ones.
 /// @param a The matrix, as applied: the 1-norm of a transposed operand is the
 /// infinity-norm of its storage.
 /// @return The norm, in the @ref real_t of `a`'s elements,
@@ -1297,6 +1313,16 @@ requires detail::level1_matrix_operand<A>
     const auto ar = as_matrix_ref(a);
     if (auto e = detail::invalid_operand("norm_1", "a", ar.view()))
         return std::unexpected(*e);
+    // With a unit diagonal, BLIS takes the first or last element of each
+    // column (or row) to be the one on the diagonal, which an offset or a
+    // shape that is not square breaks (frame/util/bli_util_unb_var1.c).
+    if (ar.diagonal() == diag::unit)
+    {
+        if (auto e = detail::not_square("norm_1", "a", ar.rows(), ar.cols()))
+            return std::unexpected(*e);
+        if (auto e = detail::nonzero_offset("norm_1", "a", ar))
+            return std::unexpected(*e);
+    }
     real_t<typename matrix_ref_t<A>::value_type> norm{};
     const ::obj_t ao = detail::object(ar);
     const ::obj_t no = detail::scalar_object(&norm);
@@ -1332,6 +1358,9 @@ template <vector_operand X>
 /// $\lVert A \rVert_\infty = \max_i \sum_j |a_{ij}|$, for a general or
 /// triangular $A$ (only its triangle, with ones on the diagonal if it is
 /// unit).
+/// If `a` is unit triangular, it must be square and its offset 0, or this
+/// returns @ref errc::not_square or @ref errc::offset_mismatch: otherwise BLIS
+/// takes the wrong elements to be ones.
 /// @param a The matrix, as applied: the infinity-norm of a transposed operand
 /// is the 1-norm of its storage.
 /// @return The norm, in the @ref real_t of `a`'s elements,
@@ -1345,6 +1374,16 @@ requires detail::level1_matrix_operand<A>
     const auto ar = as_matrix_ref(a);
     if (auto e = detail::invalid_operand("norm_inf", "a", ar.view()))
         return std::unexpected(*e);
+    // With a unit diagonal, BLIS takes the first or last element of each
+    // column (or row) to be the one on the diagonal, which an offset or a
+    // shape that is not square breaks (frame/util/bli_util_unb_var1.c).
+    if (ar.diagonal() == diag::unit)
+    {
+        if (auto e = detail::not_square("norm_inf", "a", ar.rows(), ar.cols()))
+            return std::unexpected(*e);
+        if (auto e = detail::nonzero_offset("norm_inf", "a", ar))
+            return std::unexpected(*e);
+    }
     real_t<typename matrix_ref_t<A>::value_type> norm{};
     const ::obj_t ao = detail::object(ar);
     const ::obj_t no = detail::scalar_object(&norm);

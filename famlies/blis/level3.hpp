@@ -2,6 +2,16 @@
 #define FAMLIES_BLIS_LEVEL3_HPP
 
 // Level 3: matrix-matrix operations.
+//
+// Every operation but trsm takes operands of any element types, each its own,
+// as BLIS 2.1 computes them: its level-3 operations other than trsm set up
+// mixed precisions and domains in bli_gemm_cntl_init
+// (frame/3/gemm/bli_gemm_cntl.c; docs/ReleaseNotes.md, 2.0). alpha and beta
+// have the element type of the output. BLIS computes in the output's
+// precision, the computation precision bli_obj_init_finish gives it, and a
+// real output takes the real part of the result. trsm builds its own control
+// tree without mixed types (frame/3/trsm/bli_trsm_cntl.c), so its operands
+// share one element type.
 
 #include "detail/check.hpp"
 #include "detail/object.hpp"
@@ -20,6 +30,11 @@ namespace famlies::blis
 
 /// $C := β C + α A B$, for general $A$ and $B$ (each transposed
 /// and/or conjugated as its operand says).
+///
+/// `a`, `b` and `c` may have different element types, real or complex, single
+/// or double. The product is computed in the precision of `c`, and if `c` is
+/// real, it takes the real part of the result. Problems with mixed types never
+/// take BLIS's small-matrix path.
 /// @param alpha The scale of $A B$.
 /// @param a The left factor, as applied.
 /// @param b The right factor, as applied.
@@ -39,10 +54,6 @@ namespace famlies::blis
 template <matrix_operand A, matrix_operand B, mutable_matrix_view C>
 requires structured_operand<A, structure::general>
       && structured_operand<B, structure::general>
-      && std::same_as<typename matrix_ref_t<A>::value_type,
-                      typename C::element_type>
-      && std::same_as<typename matrix_ref_t<B>::value_type,
-                      typename C::element_type>
       && (detail::extents_match(matrix_ref_t<A>::static_rows,
                                 C::static_extent(0)))
       && (detail::extents_match(matrix_ref_t<B>::static_cols,
@@ -77,20 +88,22 @@ gemm(std::type_identity_t<typename C::element_type> alpha,
         return std::unexpected(*e);
     if (auto e = detail::invalid_operand("gemm", "c", c))
         return std::unexpected(*e);
-    if (auto e = detail::unbuilt_thread_impl("gemm", rt))
+    const detail::run_settings settings(rt);
+    if (auto e = detail::unbuilt_thread_impl("gemm", settings))
         return std::unexpected(*e);
     const ::obj_t alphao = detail::scalar_object(&alpha);
     const ::obj_t betao = detail::scalar_object(&beta);
     const ::obj_t ao = detail::object(ar);
     const ::obj_t bo = detail::object(br);
     const ::obj_t co = detail::object(c);
-    ::bli_gemm_ex(&alphao, &ao, &bo, &betao, &co, nullptr, detail::rntm(rt));
+    ::bli_gemm_ex(&alphao, &ao, &bo, &betao, &co, nullptr, settings.get());
     return {};
 }
 
 /// $C := β C + α A B$ on one triangle of $C$, for general $A$ and $B$ (each
 /// transposed and/or conjugated as its operand says). Only the triangle of
 /// $C$ its operand names is read and updated; the other is left untouched.
+/// The operands may have different element types, as for @ref gemm.
 /// @param alpha The scale of $A B$.
 /// @param a The left factor, as applied, with as many rows as `c`.
 /// @param b The right factor, as applied, with as many columns as `c`.
@@ -108,10 +121,6 @@ template <matrix_operand A, matrix_operand B, mutable_triangle_operand C>
 requires structured_operand<A, structure::general>
       && structured_operand<B, structure::general>
       && (detail::extents_match(C::static_rows, C::static_cols))
-      && std::same_as<typename matrix_ref_t<A>::value_type,
-                      typename C::value_type>
-      && std::same_as<typename matrix_ref_t<B>::value_type,
-                      typename C::value_type>
       && (detail::extents_match(matrix_ref_t<A>::static_rows, C::static_rows))
       && (detail::extents_match(matrix_ref_t<B>::static_cols, C::static_cols))
       && (detail::extents_match(matrix_ref_t<A>::static_cols,
@@ -140,14 +149,15 @@ requires structured_operand<A, structure::general>
         return std::unexpected(*e);
     if (auto e = detail::invalid_operand("gemmt", "c", c.view()))
         return std::unexpected(*e);
-    if (auto e = detail::unbuilt_thread_impl("gemmt", rt))
+    const detail::run_settings settings(rt);
+    if (auto e = detail::unbuilt_thread_impl("gemmt", settings))
         return std::unexpected(*e);
     const ::obj_t alphao = detail::scalar_object(&alpha);
     const ::obj_t betao = detail::scalar_object(&beta);
     const ::obj_t ao = detail::object(ar);
     const ::obj_t bo = detail::object(br);
     const ::obj_t co = detail::object(c);
-    ::bli_gemmt_ex(&alphao, &ao, &bo, &betao, &co, nullptr, detail::rntm(rt));
+    ::bli_gemmt_ex(&alphao, &ao, &bo, &betao, &co, nullptr, settings.get());
     return {};
 }
 
@@ -155,6 +165,10 @@ requires structured_operand<A, structure::general>
 /// With @ref side::right, $B := α B A^{-1}$: solves $X A = α B$.
 /// $A$ is triangular (transposed and/or conjugated as its operand says); $X$
 /// is written into `b`.
+/// Unlike the other Level 3 operations, `a` and `b` have one element type:
+/// BLIS does not solve with mixed ones.
+/// If `a` has a diagonal offset other than 0, this returns
+/// @ref errc::offset_mismatch: BLIS computes it with the main diagonal.
 /// @tparam Side The side $A$ is on.
 /// @param alpha The scale of the right-hand side `b`.
 /// @param a The triangular matrix, square.
@@ -191,9 +205,12 @@ trsm(std::type_identity_t<typename B::element_type> alpha,
         return std::unexpected(*e);
     if (auto e = detail::invalid_operand("trsm", "a", ar.view()))
         return std::unexpected(*e);
+    if (auto e = detail::nonzero_offset("trsm", "a", ar))
+        return std::unexpected(*e);
     if (auto e = detail::invalid_operand("trsm", "b", b))
         return std::unexpected(*e);
-    if (auto e = detail::unbuilt_thread_impl("trsm", rt))
+    const detail::run_settings settings(rt);
+    if (auto e = detail::unbuilt_thread_impl("trsm", settings))
         return std::unexpected(*e);
     const ::obj_t alphao = detail::scalar_object(&alpha);
     const ::obj_t ao = detail::object(ar);
@@ -203,12 +220,15 @@ trsm(std::type_identity_t<typename B::element_type> alpha,
                   &ao,
                   &bo,
                   nullptr,
-                  detail::rntm(rt));
+                  settings.get());
     return {};
 }
 
 /// With @ref side::left, $B := α A B$; with @ref side::right, $B := α B A$.
 /// $A$ is triangular (transposed and/or conjugated as its operand says).
+/// The operands may have different element types, as for @ref gemm.
+/// If `a` has a diagonal offset other than 0, this returns
+/// @ref errc::offset_mismatch: BLIS computes it with the main diagonal.
 /// @tparam Side The side $A$ is on.
 /// @param alpha The scale of the product.
 /// @param a The triangular matrix, square.
@@ -224,8 +244,6 @@ trsm(std::type_identity_t<typename B::element_type> alpha,
 template <side Side, matrix_operand A, mutable_matrix_view B>
 requires structured_operand<A, structure::triangular>
       && square_operand<A>
-      && std::same_as<typename matrix_ref_t<A>::value_type,
-                      typename B::element_type>
       && (detail::extents_match(matrix_ref_t<A>::static_cols,
                                 B::static_extent(Side == side::left ? 0 : 1)))
 [[nodiscard]] result<>
@@ -245,9 +263,12 @@ trmm(std::type_identity_t<typename B::element_type> alpha,
         return std::unexpected(*e);
     if (auto e = detail::invalid_operand("trmm", "a", ar.view()))
         return std::unexpected(*e);
+    if (auto e = detail::nonzero_offset("trmm", "a", ar))
+        return std::unexpected(*e);
     if (auto e = detail::invalid_operand("trmm", "b", b))
         return std::unexpected(*e);
-    if (auto e = detail::unbuilt_thread_impl("trmm", rt))
+    const detail::run_settings settings(rt);
+    if (auto e = detail::unbuilt_thread_impl("trmm", settings))
         return std::unexpected(*e);
     const ::obj_t alphao = detail::scalar_object(&alpha);
     const ::obj_t ao = detail::object(ar);
@@ -257,13 +278,16 @@ trmm(std::type_identity_t<typename B::element_type> alpha,
                   &ao,
                   &bo,
                   nullptr,
-                  detail::rntm(rt));
+                  settings.get());
     return {};
 }
 
 /// With @ref side::left, $C := β C + α A B$; with @ref side::right,
 /// $C := β C + α B A$. $A$ is triangular and $B$ general, each transposed
 /// and/or conjugated as its operand says.
+/// The operands may have different element types, as for @ref gemm.
+/// If `a` has a diagonal offset other than 0, this returns
+/// @ref errc::offset_mismatch: BLIS computes it with the main diagonal.
 /// @tparam Side The side $A$ is on.
 /// @param alpha The scale of the product.
 /// @param a The triangular matrix, square.
@@ -283,10 +307,6 @@ template <side Side, matrix_operand A, matrix_operand B, mutable_matrix_view C>
 requires structured_operand<A, structure::triangular>
       && square_operand<A>
       && structured_operand<B, structure::general>
-      && std::same_as<typename matrix_ref_t<A>::value_type,
-                      typename C::element_type>
-      && std::same_as<typename matrix_ref_t<B>::value_type,
-                      typename C::element_type>
       && (detail::extents_match(matrix_ref_t<A>::static_cols,
                                 C::static_extent(Side == side::left ? 0 : 1)))
       && (detail::extents_match(matrix_ref_t<B>::static_rows,
@@ -323,11 +343,14 @@ trmm3(std::type_identity_t<typename C::element_type> alpha,
         return std::unexpected(*e);
     if (auto e = detail::invalid_operand("trmm3", "a", ar.view()))
         return std::unexpected(*e);
+    if (auto e = detail::nonzero_offset("trmm3", "a", ar))
+        return std::unexpected(*e);
     if (auto e = detail::invalid_operand("trmm3", "b", br.view()))
         return std::unexpected(*e);
     if (auto e = detail::invalid_operand("trmm3", "c", c))
         return std::unexpected(*e);
-    if (auto e = detail::unbuilt_thread_impl("trmm3", rt))
+    const detail::run_settings settings(rt);
+    if (auto e = detail::unbuilt_thread_impl("trmm3", settings))
         return std::unexpected(*e);
     const ::obj_t alphao = detail::scalar_object(&alpha);
     const ::obj_t betao = detail::scalar_object(&beta);
@@ -341,7 +364,7 @@ trmm3(std::type_identity_t<typename C::element_type> alpha,
                    &betao,
                    &co,
                    nullptr,
-                   detail::rntm(rt));
+                   settings.get());
     return {};
 }
 
@@ -349,6 +372,9 @@ trmm3(std::type_identity_t<typename C::element_type> alpha,
 /// $C := β C + α B A$. $A$ is symmetric (conjugated if its operand says so)
 /// and only the triangle its operand names is read; $B$ is general
 /// (transposed and/or conjugated as its operand says).
+/// The operands may have different element types, as for @ref gemm.
+/// If `a` has a diagonal offset other than 0, this returns
+/// @ref errc::offset_mismatch: BLIS computes it with the main diagonal.
 /// @tparam Side The side $A$ is on.
 /// @param alpha The scale of the product.
 /// @param a The symmetric matrix, square and not transposed: transposing it
@@ -370,10 +396,6 @@ requires structured_operand<A, structure::symmetric>
       && (!is_transposed(matrix_ref_t<A>::transposition))
       && square_operand<A>
       && structured_operand<B, structure::general>
-      && std::same_as<typename matrix_ref_t<A>::value_type,
-                      typename C::element_type>
-      && std::same_as<typename matrix_ref_t<B>::value_type,
-                      typename C::element_type>
       && (detail::extents_match(matrix_ref_t<A>::static_cols,
                                 C::static_extent(Side == side::left ? 0 : 1)))
       && (detail::extents_match(matrix_ref_t<B>::static_rows,
@@ -410,11 +432,14 @@ symm(std::type_identity_t<typename C::element_type> alpha,
         return std::unexpected(*e);
     if (auto e = detail::invalid_operand("symm", "a", ar.view()))
         return std::unexpected(*e);
+    if (auto e = detail::nonzero_offset("symm", "a", ar))
+        return std::unexpected(*e);
     if (auto e = detail::invalid_operand("symm", "b", br.view()))
         return std::unexpected(*e);
     if (auto e = detail::invalid_operand("symm", "c", c))
         return std::unexpected(*e);
-    if (auto e = detail::unbuilt_thread_impl("symm", rt))
+    const detail::run_settings settings(rt);
+    if (auto e = detail::unbuilt_thread_impl("symm", settings))
         return std::unexpected(*e);
     const ::obj_t alphao = detail::scalar_object(&alpha);
     const ::obj_t betao = detail::scalar_object(&beta);
@@ -428,7 +453,7 @@ symm(std::type_identity_t<typename C::element_type> alpha,
                   &betao,
                   &co,
                   nullptr,
-                  detail::rntm(rt));
+                  settings.get());
     return {};
 }
 
@@ -437,6 +462,9 @@ symm(std::type_identity_t<typename C::element_type> alpha,
 /// only the triangle its operand names is read, and the imaginary parts of
 /// its diagonal are taken to be zero. $B$ is general (transposed and/or
 /// conjugated as its operand says).
+/// The operands may have different element types, as for @ref gemm.
+/// If `a` has a diagonal offset other than 0, this returns
+/// @ref errc::offset_mismatch: BLIS computes it with the main diagonal.
 /// @tparam Side The side $A$ is on.
 /// @param alpha The scale of the product.
 /// @param a The Hermitian matrix, square and not transposed: transposing it
@@ -458,10 +486,6 @@ requires structured_operand<A, structure::hermitian>
       && (!is_transposed(matrix_ref_t<A>::transposition))
       && square_operand<A>
       && structured_operand<B, structure::general>
-      && std::same_as<typename matrix_ref_t<A>::value_type,
-                      typename C::element_type>
-      && std::same_as<typename matrix_ref_t<B>::value_type,
-                      typename C::element_type>
       && (detail::extents_match(matrix_ref_t<A>::static_cols,
                                 C::static_extent(Side == side::left ? 0 : 1)))
       && (detail::extents_match(matrix_ref_t<B>::static_rows,
@@ -498,11 +522,14 @@ hemm(std::type_identity_t<typename C::element_type> alpha,
         return std::unexpected(*e);
     if (auto e = detail::invalid_operand("hemm", "a", ar.view()))
         return std::unexpected(*e);
+    if (auto e = detail::nonzero_offset("hemm", "a", ar))
+        return std::unexpected(*e);
     if (auto e = detail::invalid_operand("hemm", "b", br.view()))
         return std::unexpected(*e);
     if (auto e = detail::invalid_operand("hemm", "c", c))
         return std::unexpected(*e);
-    if (auto e = detail::unbuilt_thread_impl("hemm", rt))
+    const detail::run_settings settings(rt);
+    if (auto e = detail::unbuilt_thread_impl("hemm", settings))
         return std::unexpected(*e);
     const ::obj_t alphao = detail::scalar_object(&alpha);
     const ::obj_t betao = detail::scalar_object(&beta);
@@ -516,13 +543,14 @@ hemm(std::type_identity_t<typename C::element_type> alpha,
                   &betao,
                   &co,
                   nullptr,
-                  detail::rntm(rt));
+                  settings.get());
     return {};
 }
 
 /// $C := β C + α A A^T$, for a symmetric $C$ and a general $A$ (transposed
 /// and/or conjugated as its operand says). Only the triangle of $C$ its
 /// operand names is updated.
+/// The operands may have different element types, as for @ref gemm.
 /// @param alpha The scale of $A A^T$.
 /// @param a The general matrix, as applied, with as many rows as `c`.
 /// @param beta The scale of `c`.
@@ -539,8 +567,6 @@ template <matrix_operand A, matrix_operand C>
 requires structured_operand<A, structure::general>
       && mutable_structured_operand<C, structure::symmetric>
       && square_operand<C>
-      && std::same_as<typename matrix_ref_t<A>::value_type,
-                      typename matrix_ref_t<C>::value_type>
       && (detail::extents_match(matrix_ref_t<A>::static_rows,
                                 matrix_ref_t<C>::static_rows))
 [[nodiscard]] result<>
@@ -560,13 +586,14 @@ syrk(std::type_identity_t<typename matrix_ref_t<C>::value_type> alpha,
         return std::unexpected(*e);
     if (auto e = detail::invalid_operand("syrk", "c", cr.view()))
         return std::unexpected(*e);
-    if (auto e = detail::unbuilt_thread_impl("syrk", rt))
+    const detail::run_settings settings(rt);
+    if (auto e = detail::unbuilt_thread_impl("syrk", settings))
         return std::unexpected(*e);
     const ::obj_t alphao = detail::scalar_object(&alpha);
     const ::obj_t betao = detail::scalar_object(&beta);
     const ::obj_t ao = detail::object(ar);
     const ::obj_t co = detail::object(cr);
-    ::bli_syrk_ex(&alphao, &ao, &betao, &co, nullptr, detail::rntm(rt));
+    ::bli_syrk_ex(&alphao, &ao, &betao, &co, nullptr, settings.get());
     return {};
 }
 
@@ -574,6 +601,10 @@ syrk(std::type_identity_t<typename matrix_ref_t<C>::value_type> alpha,
 /// and/or conjugated as its operand says), and real $α$ and $β$. Only the
 /// triangle of $C$ its operand names is updated, and the imaginary parts of
 /// its diagonal are set to zero.
+/// The operands may have different element types, as for @ref gemm.
+/// If `c` is complex and has a diagonal offset other than 0, this returns
+/// @ref errc::offset_mismatch: BLIS clears the imaginary parts of that
+/// diagonal, not the main one.
 /// @param alpha The scale of $A A^H$, a real number.
 /// @param a The general matrix, as applied, with as many rows as `c`.
 /// @param beta The scale of `c`, a real number.
@@ -590,8 +621,6 @@ template <matrix_operand A, matrix_operand C>
 requires structured_operand<A, structure::general>
       && mutable_structured_operand<C, structure::hermitian>
       && square_operand<C>
-      && std::same_as<typename matrix_ref_t<A>::value_type,
-                      typename matrix_ref_t<C>::value_type>
       && (detail::extents_match(matrix_ref_t<A>::static_rows,
                                 matrix_ref_t<C>::static_rows))
 [[nodiscard]] result<> herk(real_t<typename matrix_ref_t<C>::value_type> alpha,
@@ -610,20 +639,29 @@ requires structured_operand<A, structure::general>
         return std::unexpected(*e);
     if (auto e = detail::invalid_operand("herk", "c", cr.view()))
         return std::unexpected(*e);
-    if (auto e = detail::unbuilt_thread_impl("herk", rt))
+    // BLIS zeroes the imaginary parts of diagonal k of a complex c, not
+    // those of the main diagonal (bli_setid in frame/3/bli_l3_oapi_ex.c).
+    if constexpr (complex_scalar<typename matrix_ref_t<C>::value_type>)
+    {
+        if (auto e = detail::nonzero_offset("herk", "c", cr))
+            return std::unexpected(*e);
+    }
+    const detail::run_settings settings(rt);
+    if (auto e = detail::unbuilt_thread_impl("herk", settings))
         return std::unexpected(*e);
     // BLIS converts the real alpha and beta to the datatype of c.
     const ::obj_t alphao = detail::scalar_object(&alpha);
     const ::obj_t betao = detail::scalar_object(&beta);
     const ::obj_t ao = detail::object(ar);
     const ::obj_t co = detail::object(cr);
-    ::bli_herk_ex(&alphao, &ao, &betao, &co, nullptr, detail::rntm(rt));
+    ::bli_herk_ex(&alphao, &ao, &betao, &co, nullptr, settings.get());
     return {};
 }
 
 /// $C := β C + α A B^T + α B A^T$, for a symmetric $C$ and general $A$ and
 /// $B$ (each transposed and/or conjugated as its operand says). Only the
 /// triangle of $C$ its operand names is updated.
+/// The operands may have different element types, as for @ref gemm.
 /// @param alpha The scale of both products.
 /// @param a The first general matrix, as applied, with as many rows as `c`.
 /// @param b The second general matrix, as applied, of the shape of `a`.
@@ -642,10 +680,6 @@ requires structured_operand<A, structure::general>
       && structured_operand<B, structure::general>
       && mutable_structured_operand<C, structure::symmetric>
       && square_operand<C>
-      && std::same_as<typename matrix_ref_t<A>::value_type,
-                      typename matrix_ref_t<C>::value_type>
-      && std::same_as<typename matrix_ref_t<B>::value_type,
-                      typename matrix_ref_t<C>::value_type>
       && (detail::extents_match(matrix_ref_t<A>::static_rows,
                                 matrix_ref_t<C>::static_rows))
       && (detail::extents_match(matrix_ref_t<B>::static_rows,
@@ -678,14 +712,15 @@ syr2k(std::type_identity_t<typename matrix_ref_t<C>::value_type> alpha,
         return std::unexpected(*e);
     if (auto e = detail::invalid_operand("syr2k", "c", cr.view()))
         return std::unexpected(*e);
-    if (auto e = detail::unbuilt_thread_impl("syr2k", rt))
+    const detail::run_settings settings(rt);
+    if (auto e = detail::unbuilt_thread_impl("syr2k", settings))
         return std::unexpected(*e);
     const ::obj_t alphao = detail::scalar_object(&alpha);
     const ::obj_t betao = detail::scalar_object(&beta);
     const ::obj_t ao = detail::object(ar);
     const ::obj_t bo = detail::object(br);
     const ::obj_t co = detail::object(cr);
-    ::bli_syr2k_ex(&alphao, &ao, &bo, &betao, &co, nullptr, detail::rntm(rt));
+    ::bli_syr2k_ex(&alphao, &ao, &bo, &betao, &co, nullptr, settings.get());
     return {};
 }
 
@@ -693,6 +728,10 @@ syr2k(std::type_identity_t<typename matrix_ref_t<C>::value_type> alpha,
 /// $B$ (each transposed and/or conjugated as its operand says), and a real
 /// $β$. Only the triangle of $C$ its operand names is updated, and the
 /// imaginary parts of its diagonal are set to zero.
+/// The operands may have different element types, as for @ref gemm.
+/// If `c` is complex and has a diagonal offset other than 0, this returns
+/// @ref errc::offset_mismatch: BLIS clears the imaginary parts of that
+/// diagonal, not the main one.
 /// @param alpha The scale of $A B^H$; its conjugate scales $B A^H$.
 /// @param a The first general matrix, as applied, with as many rows as `c`.
 /// @param b The second general matrix, as applied, of the shape of `a`.
@@ -711,10 +750,6 @@ requires structured_operand<A, structure::general>
       && structured_operand<B, structure::general>
       && mutable_structured_operand<C, structure::hermitian>
       && square_operand<C>
-      && std::same_as<typename matrix_ref_t<A>::value_type,
-                      typename matrix_ref_t<C>::value_type>
-      && std::same_as<typename matrix_ref_t<B>::value_type,
-                      typename matrix_ref_t<C>::value_type>
       && (detail::extents_match(matrix_ref_t<A>::static_rows,
                                 matrix_ref_t<C>::static_rows))
       && (detail::extents_match(matrix_ref_t<B>::static_rows,
@@ -747,7 +782,15 @@ her2k(std::type_identity_t<typename matrix_ref_t<C>::value_type> alpha,
         return std::unexpected(*e);
     if (auto e = detail::invalid_operand("her2k", "c", cr.view()))
         return std::unexpected(*e);
-    if (auto e = detail::unbuilt_thread_impl("her2k", rt))
+    // BLIS zeroes the imaginary parts of diagonal k of a complex c, not
+    // those of the main diagonal (bli_setid in frame/3/bli_l3_oapi_ex.c).
+    if constexpr (complex_scalar<typename matrix_ref_t<C>::value_type>)
+    {
+        if (auto e = detail::nonzero_offset("her2k", "c", cr))
+            return std::unexpected(*e);
+    }
+    const detail::run_settings settings(rt);
+    if (auto e = detail::unbuilt_thread_impl("her2k", settings))
         return std::unexpected(*e);
     // BLIS converts the real beta to the datatype of c.
     const ::obj_t alphao = detail::scalar_object(&alpha);
@@ -755,7 +798,7 @@ her2k(std::type_identity_t<typename matrix_ref_t<C>::value_type> alpha,
     const ::obj_t ao = detail::object(ar);
     const ::obj_t bo = detail::object(br);
     const ::obj_t co = detail::object(cr);
-    ::bli_her2k_ex(&alphao, &ao, &bo, &betao, &co, nullptr, detail::rntm(rt));
+    ::bli_her2k_ex(&alphao, &ao, &bo, &betao, &co, nullptr, settings.get());
     return {};
 }
 

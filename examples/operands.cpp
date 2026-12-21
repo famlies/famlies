@@ -126,6 +126,13 @@ void wrappers()
     blis::copy(blis::diagonal(a), blis::diagonal(b)).value();
     show(b); // prints: [1+1i 2+0i] [0+0i 4+0i]
 
+    // A triangle bounded by another diagonal than the main one: here the
+    // lower triangle up to diagonal -1, the one below the main diagonal
+    blis::set(cd(0), b).value();
+    blis::copy(blis::triangular(a, uplo::lower, blis::diag::non_unit, -1), b)
+        .value();
+    show(b); // prints: [0+0i 0+0i] [3+0i 0+0i]
+
     // Wrappers compose, and a vector can be conjugated too
     const auto d = blis::diagonal(blis::conjugate(a)).vector();
     show(blis::dot(d, blis::conjugate(d)).value()); // prints: 18+0i

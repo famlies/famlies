@@ -231,12 +231,16 @@ TEST_CASE("malformed calls are rejected at compile time", "[operand]")
                                 m32,
                                 m22>);
 
-    // Read-only output, mixed precision, structured inputs to gemm.
+    // Read-only output and structured inputs to gemm; mixed element types are
+    // taken.
     STATIC_CHECK(
         !gemm_callable<m23,
                        m32,
                        mdspan<const double, extents<std::size_t, 2, 2>>>);
-    STATIC_CHECK(!gemm_callable<matrix<float>, matrix<double>, matrix<double>>);
+    STATIC_CHECK(gemm_callable<matrix<float>, matrix<double>, matrix<double>>);
+    STATIC_CHECK(gemm_callable<matrix<std::complex<float>>,
+                               matrix<double>,
+                               matrix<float>>);
     STATIC_CHECK(!gemm_callable<decltype(blis::triangular(std::declval<m22>(),
                                                           blis::uplo::lower)),
                                 m22,
@@ -361,6 +365,12 @@ TEST_CASE("malformed calls are rejected at compile time", "[operand]")
     STATIC_CHECK(!trsm_callable<blis::side::right, tri22, m23>);
     STATIC_CHECK(!trsm_callable<blis::side::left, tri23, m33>);
     STATIC_CHECK(!trsm_callable<blis::side::left, m22, m23>);
+    // BLIS 2.1's trsm does not compute with mixed element types.
+    STATIC_CHECK(
+        !trsm_callable<blis::side::left,
+                       decltype(blis::triangular(std::declval<matrix<float>>(),
+                                                 blis::uplo::lower)),
+                       matrix<double>>);
 
     // trmm, like trsm; trmm3 also takes a general B, as applied, of C's
     // shape, and writes a mutable C.
@@ -430,7 +440,7 @@ TEST_CASE("malformed calls are rejected at compile time", "[operand]")
     STATIC_CHECK(!syrk_callable<m23, csym22>);
     STATIC_CHECK(!syrk_callable<m23, transposed<sym22>>);
     STATIC_CHECK(!syrk_callable<tri22_, sym22>);
-    STATIC_CHECK(!syrk_callable<matrix<float>, sym22>);
+    STATIC_CHECK(syrk_callable<matrix<float>, sym22>);
     STATIC_CHECK(herk_callable<m23, her22>);
     STATIC_CHECK(herk_callable<zm23, zher22>);
     STATIC_CHECK(
@@ -479,9 +489,9 @@ TEST_CASE("malformed calls are rejected at compile time", "[operand]")
     STATIC_CHECK(!gemmt_callable<m32, m23, triangle_of<m22>>);
     STATIC_CHECK(!gemmt_callable<m22, m23, triangle_of<m23>>);
     STATIC_CHECK(!gemmt_callable<sym22, m22, triangle_of<m22>>);
-    STATIC_CHECK(!gemmt_callable<matrix<float>,
-                                 matrix<double>,
-                                 triangle_of<matrix<double>>>);
+    STATIC_CHECK(gemmt_callable<matrix<float>,
+                                matrix<double>,
+                                triangle_of<matrix<double>>>);
 
     // dot
     STATIC_CHECK(dot_callable<v2, v2>);

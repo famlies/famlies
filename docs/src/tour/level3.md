@@ -1,7 +1,9 @@
 # Level 3
 
 Matrix-matrix operations. Each takes, last, a `runtime`: how BLIS
-parallelizes it.
+parallelizes it, and for `gemm`, whether small problems may take BLIS's
+small-matrix path. Every operation but `trsm` takes operands of different
+element types.
 
 Each section is a function from a program in the repository's `examples/`,
 which the tests compile and run: the shortest call comes first, then the other

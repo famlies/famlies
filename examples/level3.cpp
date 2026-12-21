@@ -46,6 +46,24 @@ void gemm()
     const std::mdspan q(q_data.data(), 2, 2);
     blis::gemm(cd(1), blis::adjoint(p), p, cd(0), q, blis::runtime{}).value();
     show(q); // prints: [1+0i 0+1i] [0-1i 1+0i]
+
+    // C := A B, on two threads, with small problems kept off BLIS's
+    // small-matrix path: the same product, computed the way large ones are
+    blis::gemm(1.0,
+               a,
+               b,
+               0.0,
+               c,
+               blis::runtime::threads(2).small_matrix_path(false))
+        .value();
+    show(c); // prints: [19 22] [43 50]
+
+    // Operands of different element types: F in single precision, B and C in
+    // double. The product is computed in C's precision.
+    std::array f_data{1.0f, 2.0f, 3.0f, 4.0f};
+    const std::mdspan f(f_data.data(), 2, 2);
+    blis::gemm(1.0, f, b, 0.0, c).value();
+    show(c); // prints: [19 22] [43 50]
 }
 
 // ANCHOR_END: gemm

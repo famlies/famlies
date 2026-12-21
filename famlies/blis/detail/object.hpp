@@ -129,7 +129,9 @@ obj_t object(const vector_ref<View, C>& x) noexcept
     return o;
 }
 
-/// An object over the matrix a, carrying its structure and transposition.
+/// An object over the matrix a, carrying its structure, diagonal offset and
+/// transposition. BLIS keeps the offset of the matrix as stored, as famlies
+/// does, and negates it with the triangle when it applies a transposition.
 template <class View, structure S, trans T>
 obj_t object(const matrix_ref<View, S, T>& a) noexcept
 {
@@ -144,6 +146,7 @@ obj_t object(const matrix_ref<View, S, T>& a) noexcept
     {
         ::bli_obj_set_struc(static_cast<::struc_t>(S), &o);
         ::bli_obj_set_uplo(static_cast<::uplo_t>(a.triangle()), &o);
+        ::bli_obj_set_diag_offset(a.offset(), &o);
     }
     if constexpr (S == structure::triangular)
         ::bli_obj_set_diag(static_cast<::diag_t>(a.diagonal()), &o);

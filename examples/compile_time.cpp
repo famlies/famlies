@@ -31,8 +31,8 @@ static_assert(gemm_compiles<matrix<2, 3>, transposed_3x2, matrix<2, 2>>);
 static_assert(
     !gemm_compiles<matrix<2, 3>, matrix<3, 2>, matrix<2, 2, const double>>);
 
-// Element types differ.
-static_assert(!gemm_compiles<matrix<2, 3>, matrix<3, 2, float>, matrix<2, 2>>);
+// Element types may differ: the product is computed in C's precision.
+static_assert(gemm_compiles<matrix<2, 3>, matrix<3, 2, float>, matrix<2, 2>>);
 
 // trsv needs a triangular matrix.
 template <class A, class X>
@@ -43,6 +43,17 @@ using lower_3x3 =
     decltype(blis::triangular(std::declval<matrix<3, 3>>(), blis::uplo::lower));
 static_assert(trsv_compiles<lower_3x3, vector3>);
 static_assert(!trsv_compiles<matrix<3, 3>, vector3>);
+
+// trsm needs one element type throughout: BLIS does not solve with mixed ones.
+template <class A, class B>
+concept trsm_compiles =
+    requires(A a, B b) { blis::trsm<blis::side::left>(1.0, a, b); };
+
+using lower_3x3_float =
+    decltype(blis::triangular(std::declval<matrix<3, 3, float>>(),
+                              blis::uplo::lower));
+static_assert(trsm_compiles<lower_3x3, matrix<3, 2>>);
+static_assert(!trsm_compiles<lower_3x3_float, matrix<3, 2>>);
 // ANCHOR_END: example
 
 int main() {}

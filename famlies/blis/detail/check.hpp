@@ -49,6 +49,16 @@ offset_mismatch(literal operation, literal what, dim a, dim b) noexcept
     return error::contract(errc::offset_mismatch, operation, what, a, b);
 }
 
+/// An offset_mismatch error unless the structured operand a has the main
+/// diagonal as its offset: for operations BLIS computes with the main
+/// diagonal whatever the object's offset says.
+template <class View, structure S, trans T>
+constexpr std::optional<error>
+nonzero_offset(literal operation,
+               literal what,
+               const matrix_ref<View, S, T>& a) noexcept
+{ return offset_mismatch(operation, what, a.offset(), 0); }
+
 /// A not_square error unless rows == cols.
 constexpr std::optional<error>
 not_square(literal operation, literal what, dim rows, dim cols) noexcept
@@ -161,19 +171,16 @@ constexpr bool thread_impl_built(::timpl_t ti) noexcept
 }
 
 /// An internal error unless BLIS was built with the threading implementation
-/// a Level 3 operation will use: the runtime's, or for a default runtime the
-/// one requested on the calling thread, through `BLIS_THREAD_IMPL` or
+/// a Level 3 operation will use: the runtime's, or if it sets none the one
+/// requested on the calling thread, through `BLIS_THREAD_IMPL` or
 /// `bli_thread_set_thread_impl`. The operation launches its threads with that
 /// implementation, even for one thread. BLIS's own check of it is off with
 /// its argument checks (see detail/object.hpp), and without it an
 /// implementation BLIS was not built with crashes the process.
-inline std::optional<error> unbuilt_thread_impl(literal operation,
-                                                const runtime& rt) noexcept
+inline std::optional<error>
+unbuilt_thread_impl(literal operation, const run_settings& settings) noexcept
 {
-    const ::rntm_t* r = rntm(rt);
-    const ::timpl_t ti = r != nullptr ? ::bli_rntm_thread_impl(r)
-                                      : ::bli_thread_get_thread_impl();
-    if (thread_impl_built(ti))
+    if (thread_impl_built(settings.thread_impl()))
         return std::nullopt;
     return error::contract(errc::internal, operation, "thread_impl");
 }

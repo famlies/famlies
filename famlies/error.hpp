@@ -78,7 +78,8 @@ enum class errc : std::uint8_t
     out_of_memory,          ///< an allocation failed
     internal,               ///< the library's own state or configuration
     unspecified,            ///< failure reported without a reason
-    offset_mismatch,        ///< operand diagonal offsets differ
+    offset_mismatch,        ///< operand diagonal offsets differ, or one is
+                            ///< not the main diagonal where it must be
 };
 
 /// The enumerator's name.
@@ -135,7 +136,8 @@ class error
     /// - for @ref errc::not_square, the rows and columns;
     /// - for @ref errc::invalid_stride, the operand's strides as stored: row
     ///   and column for a matrix, the one stride for a vector;
-    /// - for @ref errc::offset_mismatch, the two diagonal offsets that differ.
+    /// - for @ref errc::offset_mismatch, the two diagonal offsets that differ,
+    ///   or an operand's offset and the 0 the operation needs.
     /// @param code What went wrong.
     /// @param operation The operation whose contract was violated: `"gemm"`,
     /// ...

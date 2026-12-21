@@ -155,8 +155,9 @@ using vector_ref_t = decltype(as_vector_ref(std::declval<X>()));
 // -- Matrix operands ---------------------------------------------------------
 
 /// A matrix together with the structure it is read with and how it is applied
-/// (transposed, conjugated). @ref uplo is used by every structure but
-/// @ref structure::general, @ref diag only by @ref structure::triangular.
+/// (transposed, conjugated). @ref uplo and the diagonal offset are used by
+/// every structure but @ref structure::general, @ref diag only by
+/// @ref structure::triangular.
 template <matrix_view View,
           structure S = structure::general,
           trans T = trans::none>
@@ -187,10 +188,12 @@ class matrix_ref
 
     constexpr explicit matrix_ref(View v,
                                   uplo u = uplo::lower,
-                                  diag d = diag::non_unit) noexcept
+                                  diag d = diag::non_unit,
+                                  dim offset = 0) noexcept
     : view_(v),
       uplo_(u),
-      diag_(d)
+      diag_(d),
+      offset_(offset)
     {
     }
 
@@ -207,6 +210,12 @@ class matrix_ref
     /// @return @ref diag::unit if the diagonal is taken to be ones.
     constexpr diag diagonal() const noexcept { return diag_; }
 
+    /// The diagonal that bounds the referenced triangle, for a structure
+    /// other than @ref structure::general, in the matrix as stored.
+    /// @return The offset: 0 for the main diagonal, positive above it,
+    /// negative below.
+    constexpr dim offset() const noexcept { return offset_; }
+
     /// The number of rows of the operand as applied.
     /// @return The stored matrix's rows, or its columns if transposed.
     constexpr dim rows() const noexcept
@@ -221,6 +230,7 @@ class matrix_ref
     View view_;
     uplo uplo_;
     diag diag_;
+    dim offset_;
 };
 
 namespace detail
@@ -500,7 +510,8 @@ template <matrix_operand A> constexpr auto transpose(A a) noexcept
                       R::structure_kind,
                       toggle_transpose(R::transposition)>(r.view(),
                                                           r.triangle(),
-                                                          r.diagonal());
+                                                          r.diagonal(),
+                                                          r.offset());
 }
 
 /// `a` conjugated.
@@ -515,7 +526,8 @@ template <matrix_operand A> constexpr auto conjugate(A a) noexcept
                       R::structure_kind,
                       toggle_conjugate(R::transposition)>(r.view(),
                                                           r.triangle(),
-                                                          r.diagonal());
+                                                          r.diagonal(),
+                                                          r.offset());
 }
 
 /// `x` conjugated.
@@ -535,28 +547,46 @@ template <matrix_operand A> constexpr auto adjoint(A a) noexcept
 { return conjugate(transpose(a)); }
 
 /// `a` read as triangular: only triangle `t` is referenced, and with
-/// @ref diag::unit its diagonal is taken to be ones.
+/// @ref diag::unit its diagonal is taken to be ones. The triangle is bounded
+/// by diagonal `offset`, numbered as for @ref diagonal: the lower triangle
+/// holds the elements on and below that diagonal, the upper one those on and
+/// above it, and with @ref diag::unit that diagonal is the one taken to be
+/// ones. Only some operations take an offset other than 0; the others return
+/// @ref errc::offset_mismatch.
 /// @param a The stored matrix.
 /// @param t The triangle to reference.
 /// @param d Whether the diagonal is stored or taken to be ones.
+/// @param offset The diagonal that bounds the triangle, in `a` as stored: 0
+/// for the main diagonal, positive above it, negative below.
 /// @return A @ref matrix_ref to `a`, triangular and not transposed.
 template <matrix_view A>
-constexpr auto triangular(A a, uplo t, diag d = diag::non_unit) noexcept
-{ return matrix_ref<A, structure::triangular>(a, t, d); }
+constexpr auto
+triangular(A a, uplo t, diag d = diag::non_unit, dim offset = 0) noexcept
+{ return matrix_ref<A, structure::triangular>(a, t, d, offset); }
 
-/// `a` read as symmetric: only triangle `t` is referenced.
+/// `a` read as symmetric: only triangle `t` is referenced, bounded by
+/// diagonal `offset` as for @ref triangular. Only some operations take an
+/// offset other than 0; the others return @ref errc::offset_mismatch.
 /// @param a The stored matrix.
 /// @param t The triangle to reference.
+/// @param offset The diagonal that bounds the triangle, in `a` as stored: 0
+/// for the main diagonal, positive above it, negative below.
 /// @return A @ref matrix_ref to `a`, symmetric and not transposed.
-template <matrix_view A> constexpr auto symmetric(A a, uplo t) noexcept
-{ return matrix_ref<A, structure::symmetric>(a, t); }
+template <matrix_view A>
+constexpr auto symmetric(A a, uplo t, dim offset = 0) noexcept
+{ return matrix_ref<A, structure::symmetric>(a, t, diag::non_unit, offset); }
 
-/// `a` read as Hermitian: only triangle `t` is referenced.
+/// `a` read as Hermitian: only triangle `t` is referenced, bounded by
+/// diagonal `offset` as for @ref triangular. Only some operations take an
+/// offset other than 0; the others return @ref errc::offset_mismatch.
 /// @param a The stored matrix.
 /// @param t The triangle to reference.
+/// @param offset The diagonal that bounds the triangle, in `a` as stored: 0
+/// for the main diagonal, positive above it, negative below.
 /// @return A @ref matrix_ref to `a`, Hermitian and not transposed.
-template <matrix_view A> constexpr auto hermitian(A a, uplo t) noexcept
-{ return matrix_ref<A, structure::hermitian>(a, t); }
+template <matrix_view A>
+constexpr auto hermitian(A a, uplo t, dim offset = 0) noexcept
+{ return matrix_ref<A, structure::hermitian>(a, t, diag::non_unit, offset); }
 
 /// Triangle `t` of `a`, a general matrix: an operation reads and writes only
 /// that triangle and leaves the other untouched. Unlike @ref triangular, the

@@ -74,6 +74,8 @@ gemv(std::type_identity_t<typename Y::element_type> alpha,
 
 /// $y := β y + α A x$, for a symmetric $A$ (conjugated if its operand says
 /// so). Only the triangle of $A$ its operand names is read.
+/// If `a` has a diagonal offset other than 0, this returns
+/// @ref errc::offset_mismatch: BLIS computes it with the main diagonal.
 /// @param alpha The scale of $A x$.
 /// @param a The symmetric matrix, square and not transposed: transposing it
 /// would change nothing.
@@ -120,6 +122,8 @@ symv(std::type_identity_t<typename Y::element_type> alpha,
         return std::unexpected(*e);
     if (auto e = detail::invalid_operand("symv", "a", ar.view()))
         return std::unexpected(*e);
+    if (auto e = detail::nonzero_offset("symv", "a", ar))
+        return std::unexpected(*e);
     if (auto e = detail::invalid_operand("symv", "x", xr.view()))
         return std::unexpected(*e);
     if (auto e = detail::invalid_operand("symv", "y", y))
@@ -136,6 +140,8 @@ symv(std::type_identity_t<typename Y::element_type> alpha,
 /// $y := β y + α A x$, for a Hermitian $A$ (conjugated if its operand says
 /// so). Only the triangle of $A$ its operand names is read, and the
 /// imaginary parts of its diagonal are taken to be zero.
+/// If `a` has a diagonal offset other than 0, this returns
+/// @ref errc::offset_mismatch: BLIS computes it with the main diagonal.
 /// @param alpha The scale of $A x$.
 /// @param a The Hermitian matrix, square and not transposed: transposing it
 /// is conjugating it.
@@ -182,6 +188,8 @@ hemv(std::type_identity_t<typename Y::element_type> alpha,
         return std::unexpected(*e);
     if (auto e = detail::invalid_operand("hemv", "a", ar.view()))
         return std::unexpected(*e);
+    if (auto e = detail::nonzero_offset("hemv", "a", ar))
+        return std::unexpected(*e);
     if (auto e = detail::invalid_operand("hemv", "x", xr.view()))
         return std::unexpected(*e);
     if (auto e = detail::invalid_operand("hemv", "y", y))
@@ -197,6 +205,8 @@ hemv(std::type_identity_t<typename Y::element_type> alpha,
 
 /// $x := α A x$, for a triangular $A$ (transposed and/or conjugated as its
 /// operand says).
+/// If `a` has a diagonal offset other than 0, this returns
+/// @ref errc::offset_mismatch: BLIS computes it with the main diagonal.
 /// @param alpha The scale of $A x$.
 /// @param a The triangular matrix, square.
 /// @param x The vector multiplied, overwritten by the product.
@@ -225,6 +235,8 @@ trmv(std::type_identity_t<typename X::element_type> alpha, A a, X x) noexcept
         return std::unexpected(*e);
     if (auto e = detail::invalid_operand("trmv", "a", ar.view()))
         return std::unexpected(*e);
+    if (auto e = detail::nonzero_offset("trmv", "a", ar))
+        return std::unexpected(*e);
     if (auto e = detail::invalid_operand("trmv", "x", x))
         return std::unexpected(*e);
     const ::obj_t alphao = detail::scalar_object(&alpha);
@@ -237,6 +249,8 @@ trmv(std::type_identity_t<typename X::element_type> alpha, A a, X x) noexcept
 /// $x := α A^{-1} x$, for a triangular $A$ (transposed and/or
 /// conjugated as its operand says): solves $A z = α x$ and writes $z$
 /// into `x`.
+/// If `a` has a diagonal offset other than 0, this returns
+/// @ref errc::offset_mismatch: BLIS computes it with the main diagonal.
 /// @param alpha The scale of the right-hand side `x`.
 /// @param a The triangular matrix, square.
 /// @param x The right-hand side, overwritten by the solution.
@@ -264,6 +278,8 @@ trsv(std::type_identity_t<typename X::element_type> alpha, A a, X x) noexcept
                                          detail::to_dim(x.extent(0))))
         return std::unexpected(*e);
     if (auto e = detail::invalid_operand("trsv", "a", ar.view()))
+        return std::unexpected(*e);
+    if (auto e = detail::nonzero_offset("trsv", "a", ar))
         return std::unexpected(*e);
     if (auto e = detail::invalid_operand("trsv", "x", x))
         return std::unexpected(*e);
@@ -328,6 +344,8 @@ requires std::same_as<typename vector_ref_t<X>::value_type,
 
 /// $A := A + α x x^T$, for a symmetric $A$. Only the triangle of $A$ its
 /// operand names is updated.
+/// If `a` has a diagonal offset other than 0, this returns
+/// @ref errc::offset_mismatch: BLIS computes it with the main diagonal.
 /// @param alpha The scale of $x x^T$.
 /// @param x The vector, conjugated if its operand says so, with as many
 /// elements as `a` has rows.
@@ -359,6 +377,8 @@ syr(std::type_identity_t<typename matrix_ref_t<A>::value_type> alpha,
         return std::unexpected(*e);
     if (auto e = detail::invalid_operand("syr", "a", ar.view()))
         return std::unexpected(*e);
+    if (auto e = detail::nonzero_offset("syr", "a", ar))
+        return std::unexpected(*e);
     const ::obj_t alphao = detail::scalar_object(&alpha);
     const ::obj_t xo = detail::object(xr);
     const ::obj_t ao = detail::object(ar);
@@ -369,6 +389,8 @@ syr(std::type_identity_t<typename matrix_ref_t<A>::value_type> alpha,
 /// $A := A + α x x^H$, for a Hermitian $A$ and a real $α$. Only the triangle
 /// of $A$ its operand names is updated, and the imaginary parts of its
 /// diagonal are set to zero.
+/// If `a` has a diagonal offset other than 0, this returns
+/// @ref errc::offset_mismatch: BLIS computes it with the main diagonal.
 /// @param alpha The scale of $x x^H$, a real number.
 /// @param x The vector, conjugated if its operand says so, with as many
 /// elements as `a` has rows.
@@ -398,6 +420,8 @@ her(real_t<typename matrix_ref_t<A>::value_type> alpha, X x, A a) noexcept
         return std::unexpected(*e);
     if (auto e = detail::invalid_operand("her", "a", ar.view()))
         return std::unexpected(*e);
+    if (auto e = detail::nonzero_offset("her", "a", ar))
+        return std::unexpected(*e);
     // BLIS converts the real alpha to the datatype of a.
     const ::obj_t alphao = detail::scalar_object(&alpha);
     const ::obj_t xo = detail::object(xr);
@@ -408,6 +432,8 @@ her(real_t<typename matrix_ref_t<A>::value_type> alpha, X x, A a) noexcept
 
 /// $A := A + α x y^T + α y x^T$, for a symmetric $A$. Only the triangle of
 /// $A$ its operand names is updated.
+/// If `a` has a diagonal offset other than 0, this returns
+/// @ref errc::offset_mismatch: BLIS computes it with the main diagonal.
 /// @param alpha The scale of both products.
 /// @param x The first vector, conjugated if its operand says so, with as many
 /// elements as `a` has rows.
@@ -452,6 +478,8 @@ syr2(std::type_identity_t<typename matrix_ref_t<A>::value_type> alpha,
         return std::unexpected(*e);
     if (auto e = detail::invalid_operand("syr2", "a", ar.view()))
         return std::unexpected(*e);
+    if (auto e = detail::nonzero_offset("syr2", "a", ar))
+        return std::unexpected(*e);
     const ::obj_t alphao = detail::scalar_object(&alpha);
     const ::obj_t xo = detail::object(xr);
     const ::obj_t yo = detail::object(yr);
@@ -463,6 +491,8 @@ syr2(std::type_identity_t<typename matrix_ref_t<A>::value_type> alpha,
 /// $A := A + α x y^H + \bar{α} y x^H$, for a Hermitian $A$. Only the triangle
 /// of $A$ its operand names is updated, and the imaginary parts of its
 /// diagonal are set to zero.
+/// If `a` has a diagonal offset other than 0, this returns
+/// @ref errc::offset_mismatch: BLIS computes it with the main diagonal.
 /// @param alpha The scale of $x y^H$; its conjugate scales $y x^H$.
 /// @param x The first vector, conjugated if its operand says so, with as many
 /// elements as `a` has rows.
@@ -506,6 +536,8 @@ her2(std::type_identity_t<typename matrix_ref_t<A>::value_type> alpha,
     if (auto e = detail::invalid_operand("her2", "y", yr.view()))
         return std::unexpected(*e);
     if (auto e = detail::invalid_operand("her2", "a", ar.view()))
+        return std::unexpected(*e);
+    if (auto e = detail::nonzero_offset("her2", "a", ar))
         return std::unexpected(*e);
     const ::obj_t alphao = detail::scalar_object(&alpha);
     const ::obj_t xo = detail::object(xr);
