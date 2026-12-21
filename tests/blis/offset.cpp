@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <complex>
 #include <cstddef>
 #include <functional>
 #include <string>
@@ -357,6 +358,211 @@ TEMPLATE_TEST_CASE("rank-k updates honour the diagonal offset of C",
     }
 }
 
+namespace
+{
+
+/// Checks herk and her2k into triangle t of an n x n complex C, bounded by
+/// diagonal k, against a loop in complex double. A and B have r columns and
+/// are applied with ta and tb.
+template <class TA, class TB, class TC> struct hermitian_update
+{
+    std::size_t n;
+    std::size_t r;
+    dim k;
+    uplo t;
+    trans ta;
+    trans tb;
+    bool by_columns;
+    cdouble alpha; // herk takes the real part
+    double beta;
+    blis::runtime rt = {};
+
+    void check() const
+    {
+        const auto abuf = values<TA>(n * r, 1);
+        const auto bbuf = values<TB>(n * r, 2);
+        const auto a = stored(abuf, ta);
+        const auto b = stored(bbuf, tb);
+        // The product X Y^H.
+        const auto outer = [&](auto x, trans tx, auto y, trans ty)
+        {
+            std::vector<cdouble> v(n * n);
+            for (std::size_t i = 0; i < n; ++i)
+                for (std::size_t j = 0; j < n; ++j)
+                    for (std::size_t p = 0; p < r; ++p)
+                        v[i * n + j] += cdouble(at(x, tx, i, p))
+                                      * std::conj(cdouble(at(y, ty, j, p)));
+            return v;
+        };
+        using R = blis::real_t<TC>;
+        const auto aa = outer(a, ta, a, ta);
+        run(
+            [&](auto c)
+            {
+                return with_op(
+                    a,
+                    ta,
+                    [&](auto x)
+                    { return blis::herk(R(alpha.real()), x, R(beta), c, rt); });
+            },
+            [&](std::size_t ij) { return alpha.real() * aa[ij]; });
+        const auto ab = outer(a, ta, b, tb);
+        const auto ba = outer(b, tb, a, ta);
+        run(
+            [&](auto c)
+            {
+                return with_op(a,
+                               ta,
+                               [&](auto x)
+                               {
+                                   return with_op(b,
+                                                  tb,
+                                                  [&](auto y)
+                                                  {
+                                                      return blis::her2k(
+                                                          TC(alpha),
+                                                          x,
+                                                          y,
+                                                          R(beta),
+                                                          c,
+                                                          rt);
+                                                  });
+                               });
+            },
+            [&](std::size_t ij)
+            { return alpha * ab[ij] + std::conj(alpha) * ba[ij]; });
+    }
+
+  private:
+    template <class T> auto stored(const std::vector<T>& buf, trans op) const
+    {
+        return blis::is_transposed(op) ? matrix<const T>(buf.data(), r, n)
+                                       : matrix<const T>(buf.data(), n, r);
+    }
+
+    /// Runs op on C and compares with beta C + product, whose main diagonal
+    /// is real. C's own has imaginary parts, which must go only if the
+    /// triangle holds them.
+    template <class Op, class F> void run(Op op, F product) const
+    {
+        const auto c0buf = values<TC>(n * n, 4);
+        auto cbuf = c0buf;
+        const auto c0 = strided(c0buf.data(), n, n, by_columns);
+        const auto c = strided(cbuf.data(), n, n, by_columns);
+        if (n != 0)
+            REQUIRE(c0[0, 0].imag() != 0);
+        REQUIRE(op(blis::hermitian(c, t, k)));
+        for (std::size_t i = 0; i < n; ++i)
+            for (std::size_t j = 0; j < n; ++j)
+            {
+                if (!in(t, k, i, j))
+                {
+                    CHECK(c[i, j] == c0[i, j]);
+                    continue;
+                }
+                const cdouble e = beta * cdouble(c0[i, j]) + product(i * n + j);
+                // Relative to the precisions computed in.
+                const double tol = tolerance<TC>() * std::max(1.0, std::abs(e));
+                CHECK(std::abs(cdouble(c[i, j]).real() - e.real()) <= tol);
+                if (i == j)
+                    CHECK(c[i, j].imag() == 0);
+                else
+                    CHECK(std::abs(cdouble(c[i, j]).imag() - e.imag()) <= tol);
+            }
+    }
+};
+
+} // namespace
+
+TEMPLATE_TEST_CASE("herk and her2k honour the diagonal offset of a complex C",
+                   "[offset]",
+                   (hermitian_update<cfloat, cfloat, cfloat>),
+                   (hermitian_update<cdouble, cdouble, cdouble>),
+                   (hermitian_update<double, cfloat, cdouble>),
+                   (hermitian_update<cdouble, float, cfloat>))
+{
+    TestType u{
+        .n = 13,
+        .r = 4,
+        .k = GENERATE(as<dim>{},
+          -14, -13, -3, -1, 0, 1, 2, 11, 13, 14),
+        .t = GENERATE(uplo::lower, uplo::upper),
+        .ta = trans::none,
+        .tb = trans::none,
+        .by_columns = GENERATE(false, true),
+        .alpha = {0.75, -0.5},
+        .beta = -1.25,
+    };
+    CAPTURE(u.k, u.t, u.by_columns);
+
+    SECTION("A and B transposed or conjugated")
+    {
+        for (const trans ta : {trans::none,
+                               trans::transpose,
+                               trans::conjugate,
+                               trans::conj_transpose})
+            for (const trans tb : {trans::none,
+                                   trans::transpose,
+                                   trans::conjugate,
+                                   trans::conj_transpose})
+            {
+                CAPTURE(ta, tb);
+                u.ta = ta;
+                u.tb = tb;
+                u.check();
+            }
+    }
+    SECTION("zero alpha or beta")
+    {
+        const cdouble alpha = u.alpha;
+        u.alpha = 0;
+        u.check();
+        u.beta = 0;
+        u.check();
+        u.alpha = alpha;
+        u.check();
+    }
+    SECTION("A and B without columns")
+    {
+        u.r = 0;
+        u.check();
+    }
+    SECTION("small C")
+    {
+        for (const std::size_t n : {0uz, 1uz, 2uz})
+        {
+            CAPTURE(n);
+            u.n = n;
+            u.check();
+        }
+    }
+}
+
+TEST_CASE("herk and her2k with a diagonal offset take a runtime", "[offset]")
+{
+    using blis::runtime;
+    // Large enough for BLIS to divide among threads.
+    hermitian_update<cdouble, cdouble, cdouble> u{
+        .n = 150,
+        .r = 40,
+        .k = GENERATE(as<dim>{},
+          -20, 20),
+        .t = GENERATE(uplo::lower, uplo::upper),
+        .ta = trans::none,
+        .tb = trans::conj_transpose,
+        .by_columns = false,
+        .alpha = {0.75, -0.5},
+        .beta = -1.25,
+    };
+    CAPTURE(u.k, u.t);
+    for (const runtime& rt :
+         {runtime{}, runtime::threads(4), runtime::ways(2, 2, 1, 1)})
+    {
+        u.rt = rt;
+        u.check();
+    }
+}
+
 TEMPLATE_TEST_CASE(
     "operations BLIS computes with the main diagonal reject an " "offset",
     "[offset]",
@@ -430,22 +636,6 @@ TEMPLATE_TEST_CASE(
         auto out = values<T>(n * n, 4);
         const auto before = out;
         CHECK(rejected(c.run(out.data()), c.what));
-        CHECK(out == before);
-    }
-
-    if constexpr (blis::complex_scalar<T>)
-    {
-        auto out = values<T>(n * n, 4);
-        const auto before = out;
-        CHECK(rejected(
-            blis::herk(R(1), a, R(1), blis::hermitian(mat(out.data()), t, k)),
-            "c"));
-        CHECK(rejected(blis::her2k(T(1),
-                                   a,
-                                   b,
-                                   R(1),
-                                   blis::hermitian(mat(out.data()), t, k)),
-                       "c"));
         CHECK(out == before);
     }
 }

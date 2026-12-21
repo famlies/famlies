@@ -282,6 +282,73 @@ trmm(std::type_identity_t<typename B::element_type> alpha,
     return {};
 }
 
+namespace detail
+{
+
+/// The body of @ref symm, @ref hemm and @ref trmm3, which differ only in the
+/// structure of $A$, constrained by each: they take the same operands, need
+/// the same checks, and call BLIS through functions of one signature.
+/// @tparam Side The side $A$ is on.
+/// @tparam Operation The BLIS function, one of `bli_symm_ex`, `bli_hemm_ex`
+/// and `bli_trmm3_ex`.
+/// @param operation The name of the operation, for its errors.
+template <side Side,
+          auto Operation,
+          matrix_operand A,
+          matrix_operand B,
+          mutable_matrix_view C>
+result<> sided_product(literal operation,
+                       typename C::element_type alpha,
+                       A a,
+                       B b,
+                       typename C::element_type beta,
+                       C c,
+                       const runtime& rt) noexcept
+{
+    const auto ar = as_matrix_ref(a);
+    const auto br = as_matrix_ref(b);
+    if (auto e = not_square(operation, "a", ar.rows(), ar.cols()))
+        return std::unexpected(*e);
+    if (auto e = extent_mismatch(operation,
+                                 "size",
+                                 ar.cols(),
+                                 to_dim(c.extent(Side == side::left ? 0 : 1))))
+        return std::unexpected(*e);
+    if (auto e =
+            extent_mismatch(operation, "rows", br.rows(), to_dim(c.extent(0))))
+        return std::unexpected(*e);
+    if (auto e =
+            extent_mismatch(operation, "cols", br.cols(), to_dim(c.extent(1))))
+        return std::unexpected(*e);
+    if (auto e = invalid_operand(operation, "a", ar.view()))
+        return std::unexpected(*e);
+    if (auto e = nonzero_offset(operation, "a", ar))
+        return std::unexpected(*e);
+    if (auto e = invalid_operand(operation, "b", br.view()))
+        return std::unexpected(*e);
+    if (auto e = invalid_operand(operation, "c", c))
+        return std::unexpected(*e);
+    const run_settings settings(rt);
+    if (auto e = unbuilt_thread_impl(operation, settings))
+        return std::unexpected(*e);
+    const ::obj_t alphao = scalar_object(&alpha);
+    const ::obj_t betao = scalar_object(&beta);
+    const ::obj_t ao = object(ar);
+    const ::obj_t bo = object(br);
+    const ::obj_t co = object(c);
+    Operation(static_cast<::side_t>(Side),
+              &alphao,
+              &ao,
+              &bo,
+              &betao,
+              &co,
+              nullptr,
+              settings.get());
+    return {};
+}
+
+} // namespace detail
+
 /// With @ref side::left, $C := β C + α A B$; with @ref side::right,
 /// $C := β C + α B A$. $A$ is triangular and $B$ general, each transposed
 /// and/or conjugated as its operand says.
@@ -321,51 +388,13 @@ trmm3(std::type_identity_t<typename C::element_type> alpha,
       C c,
       const runtime& rt = {}) noexcept
 {
-    const auto ar = as_matrix_ref(a);
-    const auto br = as_matrix_ref(b);
-    if (auto e = detail::not_square("trmm3", "a", ar.rows(), ar.cols()))
-        return std::unexpected(*e);
-    if (auto e = detail::extent_mismatch(
-            "trmm3",
-            "size",
-            ar.cols(),
-            detail::to_dim(c.extent(Side == side::left ? 0 : 1))))
-        return std::unexpected(*e);
-    if (auto e = detail::extent_mismatch("trmm3",
-                                         "rows",
-                                         br.rows(),
-                                         detail::to_dim(c.extent(0))))
-        return std::unexpected(*e);
-    if (auto e = detail::extent_mismatch("trmm3",
-                                         "cols",
-                                         br.cols(),
-                                         detail::to_dim(c.extent(1))))
-        return std::unexpected(*e);
-    if (auto e = detail::invalid_operand("trmm3", "a", ar.view()))
-        return std::unexpected(*e);
-    if (auto e = detail::nonzero_offset("trmm3", "a", ar))
-        return std::unexpected(*e);
-    if (auto e = detail::invalid_operand("trmm3", "b", br.view()))
-        return std::unexpected(*e);
-    if (auto e = detail::invalid_operand("trmm3", "c", c))
-        return std::unexpected(*e);
-    const detail::run_settings settings(rt);
-    if (auto e = detail::unbuilt_thread_impl("trmm3", settings))
-        return std::unexpected(*e);
-    const ::obj_t alphao = detail::scalar_object(&alpha);
-    const ::obj_t betao = detail::scalar_object(&beta);
-    const ::obj_t ao = detail::object(ar);
-    const ::obj_t bo = detail::object(br);
-    const ::obj_t co = detail::object(c);
-    ::bli_trmm3_ex(static_cast<::side_t>(Side),
-                   &alphao,
-                   &ao,
-                   &bo,
-                   &betao,
-                   &co,
-                   nullptr,
-                   settings.get());
-    return {};
+    return detail::sided_product<Side, &::bli_trmm3_ex>("trmm3",
+                                                        alpha,
+                                                        a,
+                                                        b,
+                                                        beta,
+                                                        c,
+                                                        rt);
 }
 
 /// With @ref side::left, $C := β C + α A B$; with @ref side::right,
@@ -410,51 +439,13 @@ symm(std::type_identity_t<typename C::element_type> alpha,
      C c,
      const runtime& rt = {}) noexcept
 {
-    const auto ar = as_matrix_ref(a);
-    const auto br = as_matrix_ref(b);
-    if (auto e = detail::not_square("symm", "a", ar.rows(), ar.cols()))
-        return std::unexpected(*e);
-    if (auto e = detail::extent_mismatch(
-            "symm",
-            "size",
-            ar.cols(),
-            detail::to_dim(c.extent(Side == side::left ? 0 : 1))))
-        return std::unexpected(*e);
-    if (auto e = detail::extent_mismatch("symm",
-                                         "rows",
-                                         br.rows(),
-                                         detail::to_dim(c.extent(0))))
-        return std::unexpected(*e);
-    if (auto e = detail::extent_mismatch("symm",
-                                         "cols",
-                                         br.cols(),
-                                         detail::to_dim(c.extent(1))))
-        return std::unexpected(*e);
-    if (auto e = detail::invalid_operand("symm", "a", ar.view()))
-        return std::unexpected(*e);
-    if (auto e = detail::nonzero_offset("symm", "a", ar))
-        return std::unexpected(*e);
-    if (auto e = detail::invalid_operand("symm", "b", br.view()))
-        return std::unexpected(*e);
-    if (auto e = detail::invalid_operand("symm", "c", c))
-        return std::unexpected(*e);
-    const detail::run_settings settings(rt);
-    if (auto e = detail::unbuilt_thread_impl("symm", settings))
-        return std::unexpected(*e);
-    const ::obj_t alphao = detail::scalar_object(&alpha);
-    const ::obj_t betao = detail::scalar_object(&beta);
-    const ::obj_t ao = detail::object(ar);
-    const ::obj_t bo = detail::object(br);
-    const ::obj_t co = detail::object(c);
-    ::bli_symm_ex(static_cast<::side_t>(Side),
-                  &alphao,
-                  &ao,
-                  &bo,
-                  &betao,
-                  &co,
-                  nullptr,
-                  settings.get());
-    return {};
+    return detail::sided_product<Side, &::bli_symm_ex>("symm",
+                                                       alpha,
+                                                       a,
+                                                       b,
+                                                       beta,
+                                                       c,
+                                                       rt);
 }
 
 /// With @ref side::left, $C := β C + α A B$; with @ref side::right,
@@ -500,51 +491,13 @@ hemm(std::type_identity_t<typename C::element_type> alpha,
      C c,
      const runtime& rt = {}) noexcept
 {
-    const auto ar = as_matrix_ref(a);
-    const auto br = as_matrix_ref(b);
-    if (auto e = detail::not_square("hemm", "a", ar.rows(), ar.cols()))
-        return std::unexpected(*e);
-    if (auto e = detail::extent_mismatch(
-            "hemm",
-            "size",
-            ar.cols(),
-            detail::to_dim(c.extent(Side == side::left ? 0 : 1))))
-        return std::unexpected(*e);
-    if (auto e = detail::extent_mismatch("hemm",
-                                         "rows",
-                                         br.rows(),
-                                         detail::to_dim(c.extent(0))))
-        return std::unexpected(*e);
-    if (auto e = detail::extent_mismatch("hemm",
-                                         "cols",
-                                         br.cols(),
-                                         detail::to_dim(c.extent(1))))
-        return std::unexpected(*e);
-    if (auto e = detail::invalid_operand("hemm", "a", ar.view()))
-        return std::unexpected(*e);
-    if (auto e = detail::nonzero_offset("hemm", "a", ar))
-        return std::unexpected(*e);
-    if (auto e = detail::invalid_operand("hemm", "b", br.view()))
-        return std::unexpected(*e);
-    if (auto e = detail::invalid_operand("hemm", "c", c))
-        return std::unexpected(*e);
-    const detail::run_settings settings(rt);
-    if (auto e = detail::unbuilt_thread_impl("hemm", settings))
-        return std::unexpected(*e);
-    const ::obj_t alphao = detail::scalar_object(&alpha);
-    const ::obj_t betao = detail::scalar_object(&beta);
-    const ::obj_t ao = detail::object(ar);
-    const ::obj_t bo = detail::object(br);
-    const ::obj_t co = detail::object(c);
-    ::bli_hemm_ex(static_cast<::side_t>(Side),
-                  &alphao,
-                  &ao,
-                  &bo,
-                  &betao,
-                  &co,
-                  nullptr,
-                  settings.get());
-    return {};
+    return detail::sided_product<Side, &::bli_hemm_ex>("hemm",
+                                                       alpha,
+                                                       a,
+                                                       b,
+                                                       beta,
+                                                       c,
+                                                       rt);
 }
 
 /// $C := β C + α A A^T$, for a symmetric $C$ and a general $A$ (transposed
@@ -597,14 +550,31 @@ syrk(std::type_identity_t<typename matrix_ref_t<C>::value_type> alpha,
     return {};
 }
 
+namespace detail
+{
+
+/// Zeroes the imaginary parts of the main diagonal of c if the triangle of c
+/// holds it. BLIS's herk and her2k zero those of the diagonal that bounds the
+/// triangle instead (bli_setid in frame/3/bli_l3_oapi_ex.c), the same one only
+/// for an offset of 0.
+template <class View>
+void make_main_diagonal_real(
+    const matrix_ref<View, structure::hermitian>& c) noexcept
+{
+    if (c.triangle() == uplo::lower ? c.offset() < 0 : c.offset() > 0)
+        return;
+    ::obj_t o = object(c);
+    ::bli_obj_set_diag_offset(0, &o);
+    ::bli_setid(&BLIS_ZERO, &o);
+}
+
+} // namespace detail
+
 /// $C := β C + α A A^H$, for a Hermitian $C$, a general $A$ (transposed
 /// and/or conjugated as its operand says), and real $α$ and $β$. Only the
 /// triangle of $C$ its operand names is updated, and the imaginary parts of
-/// its diagonal are set to zero.
+/// the main diagonal are set to zero if that triangle holds it.
 /// The operands may have different element types, as for @ref gemm.
-/// If `c` is complex and has a diagonal offset other than 0, this returns
-/// @ref errc::offset_mismatch: BLIS clears the imaginary parts of that
-/// diagonal, not the main one.
 /// @param alpha The scale of $A A^H$, a real number.
 /// @param a The general matrix, as applied, with as many rows as `c`.
 /// @param beta The scale of `c`, a real number.
@@ -639,13 +609,6 @@ requires structured_operand<A, structure::general>
         return std::unexpected(*e);
     if (auto e = detail::invalid_operand("herk", "c", cr.view()))
         return std::unexpected(*e);
-    // BLIS zeroes the imaginary parts of diagonal k of a complex c, not
-    // those of the main diagonal (bli_setid in frame/3/bli_l3_oapi_ex.c).
-    if constexpr (complex_scalar<typename matrix_ref_t<C>::value_type>)
-    {
-        if (auto e = detail::nonzero_offset("herk", "c", cr))
-            return std::unexpected(*e);
-    }
     const detail::run_settings settings(rt);
     if (auto e = detail::unbuilt_thread_impl("herk", settings))
         return std::unexpected(*e);
@@ -654,6 +617,24 @@ requires structured_operand<A, structure::general>
     const ::obj_t betao = detail::scalar_object(&beta);
     const ::obj_t ao = detail::object(ar);
     const ::obj_t co = detail::object(cr);
+    if constexpr (complex_scalar<typename matrix_ref_t<C>::value_type>)
+    {
+        // bli_herk_ex, but for the diagonal it makes real.
+        if (cr.offset() != 0)
+        {
+            ::obj_t ah;
+            ::bli_obj_alias_with_trans(BLIS_CONJ_TRANSPOSE, &ao, &ah);
+            ::bli_gemmt_ex(&alphao,
+                           &ao,
+                           &ah,
+                           &betao,
+                           &co,
+                           nullptr,
+                           settings.get());
+            detail::make_main_diagonal_real(cr);
+            return {};
+        }
+    }
     ::bli_herk_ex(&alphao, &ao, &betao, &co, nullptr, settings.get());
     return {};
 }
@@ -727,11 +708,9 @@ syr2k(std::type_identity_t<typename matrix_ref_t<C>::value_type> alpha,
 /// $C := β C + α A B^H + \bar{α} B A^H$, for a Hermitian $C$, general $A$ and
 /// $B$ (each transposed and/or conjugated as its operand says), and a real
 /// $β$. Only the triangle of $C$ its operand names is updated, and the
-/// imaginary parts of its diagonal are set to zero.
+/// imaginary parts of the main diagonal are set to zero if that triangle holds
+/// it.
 /// The operands may have different element types, as for @ref gemm.
-/// If `c` is complex and has a diagonal offset other than 0, this returns
-/// @ref errc::offset_mismatch: BLIS clears the imaginary parts of that
-/// diagonal, not the main one.
 /// @param alpha The scale of $A B^H$; its conjugate scales $B A^H$.
 /// @param a The first general matrix, as applied, with as many rows as `c`.
 /// @param b The second general matrix, as applied, of the shape of `a`.
@@ -782,13 +761,6 @@ her2k(std::type_identity_t<typename matrix_ref_t<C>::value_type> alpha,
         return std::unexpected(*e);
     if (auto e = detail::invalid_operand("her2k", "c", cr.view()))
         return std::unexpected(*e);
-    // BLIS zeroes the imaginary parts of diagonal k of a complex c, not
-    // those of the main diagonal (bli_setid in frame/3/bli_l3_oapi_ex.c).
-    if constexpr (complex_scalar<typename matrix_ref_t<C>::value_type>)
-    {
-        if (auto e = detail::nonzero_offset("her2k", "c", cr))
-            return std::unexpected(*e);
-    }
     const detail::run_settings settings(rt);
     if (auto e = detail::unbuilt_thread_impl("her2k", settings))
         return std::unexpected(*e);
@@ -798,6 +770,36 @@ her2k(std::type_identity_t<typename matrix_ref_t<C>::value_type> alpha,
     const ::obj_t ao = detail::object(ar);
     const ::obj_t bo = detail::object(br);
     const ::obj_t co = detail::object(cr);
+    if constexpr (complex_scalar<typename matrix_ref_t<C>::value_type>)
+    {
+        // bli_her2k_ex, but for the diagonal it makes real: beta scales c
+        // once, in the first product.
+        if (cr.offset() != 0)
+        {
+            ::obj_t alphah;
+            ::obj_t ah;
+            ::obj_t bh;
+            ::bli_obj_alias_with_conj(BLIS_CONJUGATE, &alphao, &alphah);
+            ::bli_obj_alias_with_trans(BLIS_CONJ_TRANSPOSE, &ao, &ah);
+            ::bli_obj_alias_with_trans(BLIS_CONJ_TRANSPOSE, &bo, &bh);
+            ::bli_gemmt_ex(&alphao,
+                           &ao,
+                           &bh,
+                           &betao,
+                           &co,
+                           nullptr,
+                           settings.get());
+            ::bli_gemmt_ex(&alphah,
+                           &bo,
+                           &ah,
+                           &BLIS_ONE,
+                           &co,
+                           nullptr,
+                           settings.get());
+            detail::make_main_diagonal_real(cr);
+            return {};
+        }
+    }
     ::bli_her2k_ex(&alphao, &ao, &bo, &betao, &co, nullptr, settings.get());
     return {};
 }
