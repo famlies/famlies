@@ -226,6 +226,30 @@ affine<T, R> make_affine(T* p,
         M(dextents<std::ptrdiff_t, R>(extents), strides, offset));
 }
 
+/// Restores the calling thread's number of threads and packing settings.
+struct thread_settings_guard
+{
+    thread_settings_guard()
+    {
+        ::bli_pack_get_pack_a(&pack_a);
+        ::bli_pack_get_pack_b(&pack_b);
+    }
+
+    thread_settings_guard(const thread_settings_guard&) = delete;
+    thread_settings_guard& operator=(const thread_settings_guard&) = delete;
+
+    ~thread_settings_guard()
+    {
+        ::bli_thread_set_num_threads(threads);
+        ::bli_pack_set_pack_a(pack_a);
+        ::bli_pack_set_pack_b(pack_b);
+    }
+
+    dim_t threads = ::bli_thread_get_num_threads();
+    bool pack_a = false;
+    bool pack_b = false;
+};
+
 using m23 = mdspan<double, extents<std::size_t, 2, 3>>;
 using m32 = mdspan<double, extents<std::size_t, 3, 2>>;
 using m22 = mdspan<double, extents<std::size_t, 2, 2>>;

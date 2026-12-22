@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <mdspan>
 #include <type_traits>
+#include <vector>
 
 using namespace famlies::testing;
 
@@ -684,4 +685,36 @@ TEMPLATE_TEST_CASE("gemmt", "[level3]", float, double, cfloat, cdouble)
             REQUIRE(blis::gemmt(T{}, a0, b0, beta, blis::triangle(c, uplo)));
         check([&](std::size_t i, std::size_t j) { return beta * c0[i, j]; });
     }
+}
+
+TEST_CASE("gemm's result does not depend on the runtime", "[level3]")
+{
+    using blis::runtime;
+    // Large enough to divide among threads. The elements are small integers,
+    // so every sum is exact whatever order the threads add in.
+    constexpr std::size_t n = 300;
+    std::vector<double> abuf(n * n);
+    std::vector<double> bbuf(n * n);
+    for (std::size_t i = 0; i < n * n; ++i)
+    {
+        abuf[i] = static_cast<double>(i % 7) - 3;
+        bbuf[i] = static_cast<double>(i % 5) - 2;
+    }
+    const matrix<const double> a(abuf.data(), n, n);
+    const matrix<const double> b(bbuf.data(), n, n);
+
+    const auto product = [&](const runtime& rt)
+    {
+        std::vector<double> cbuf(n * n, 1.0);
+        REQUIRE(
+            blis::gemm(2.0, a, b, 3.0, matrix<double>(cbuf.data(), n, n), rt));
+        return cbuf;
+    };
+    const std::vector<double> expected = product(runtime{});
+    CHECK(product(runtime::threads(1)) == expected);
+    CHECK(product(runtime::threads(4)) == expected);
+    CHECK(product(runtime::ways(2, 2, 1, 1)) == expected);
+    CHECK(product(runtime::threads(4, blis::thread_impl::single)) == expected);
+    CHECK(product(runtime::threads(4).small_matrix_path(false)) == expected);
+    CHECK(product(runtime{}.small_matrix_path(false)) == expected);
 }

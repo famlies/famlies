@@ -9,6 +9,7 @@ add_executable(famlies_tests
     blis/level1.cpp
     blis/level2.cpp
     blis/level3.cpp
+    blis/small_matrix.cpp
     blis/mixed.cpp
     blis/offset.cpp)
 target_include_directories(famlies_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
