@@ -22,9 +22,9 @@
 //
 // BLIS's rntm_t also says whether gemm's small-matrix path packs A and B
 // (bli_rntm_set_pack_a, bli_rntm_set_pack_b). A runtime does not set them:
-// with either on, BLIS 2.1 computes wrong products on that path on Apple
-// silicon (the firestorm configuration), so they are left to the calling
-// thread, whose default is off.
+// they are left to the calling thread, whose default is off. With either on,
+// BLIS 2.1 computes wrong products on that path unless it is patched, as
+// FindBLIS.cmake does by default (BLIS_PATCH_SUP_PACKING).
 
 #include <famlies/blis/types.hpp>
 

@@ -33,6 +33,8 @@ set(BLIS_CONFNAME "auto"
     CACHE STRING "BLIS sub-configuration (confname passed to configure)")
 set(BLIS_CONFIGURE_OPTIONS ""
     CACHE STRING "Options passed verbatim to BLIS's configure (see its --help)")
+option(BLIS_PATCH_SUP_PACKING
+       "Fix BLIS's packing of A and B on gemm's small-matrix path" ON)
 # Options the module sets itself. Everything else in BLIS_CONFIGURE_OPTIONS
 # goes through unchecked, on purpose.
 foreach(_blis_reserved IN ITEMS --prefix --exec-prefix --libdir --includedir
@@ -95,14 +97,33 @@ if(FETCHCONTENT_SOURCE_DIR_BLIS)
   set(_blis_sha256 "")
 endif()
 
+# With the patch on, BLIS is built from a patched copy of its source tree, so
+# that a tree supplied through FETCHCONTENT_SOURCE_DIR_BLIS is patched too, but
+# never modified. FetchContent's PATCH_COMMAND would skip such a tree.
+set(_blis_build_source "${blis_SOURCE_DIR}")
+set(_blis_patch_sha256 "")
+if(BLIS_PATCH_SUP_PACKING)
+  find_program(BLIS_PATCH_EXECUTABLE NAMES patch REQUIRED
+               DOC "The patch executable used to patch BLIS")
+  set(_blis_build_source "${FETCHCONTENT_BASE_DIR}/blis-patched")
+  cmake_path(SET _blis_patch NORMALIZE
+             "${CMAKE_CURRENT_LIST_DIR}/../patches/blis-sup-packing.patch")
+  file(SHA256 "${_blis_patch}" _blis_patch_sha256)
+  # Configure again when the patch changes.
+  set_property(DIRECTORY APPEND PROPERTY
+               CMAKE_CONFIGURE_DEPENDS "${_blis_patch}")
+endif()
+
 # What the stamp records about the library being built. The hash identifies a
 # downloaded archive; a tree supplied through FETCHCONTENT_SOURCE_DIR_BLIS has
-# its hash blanked above, so only the path distinguishes it.
+# its hash blanked above, so only the path distinguishes it. Edits to such a
+# tree go unnoticed: deleting the stamp file copies and builds it again.
 set(BLIS_BUILD_DIR "${FETCHCONTENT_BASE_DIR}/blis-build")
 set(BLIS_STAMP_FILE "${FETCHCONTENT_BASE_DIR}/blis-ep/blis-provisioning.stamp")
 set(_blis_stamp "version=${BLIS_VERSION}
 sha256=${_blis_sha256}
 source=${blis_SOURCE_DIR}
+patch=${_blis_patch_sha256}
 confname=${BLIS_CONFNAME}
 options=${BLIS_CONFIGURE_OPTIONS}
 ")
@@ -118,7 +139,27 @@ if(EXISTS "${BLIS_STAMP_FILE}")
   file(READ "${BLIS_STAMP_FILE}" _blis_stamp_old)
 endif()
 if(NOT _blis_stamp_old STREQUAL _blis_stamp)
-  file(REMOVE_RECURSE "${BLIS_BUILD_DIR}")
+  # The stamp goes first and comes back last, so a failure in between is not
+  # taken for a finished setup.
+  file(REMOVE "${BLIS_STAMP_FILE}")
+  file(REMOVE_RECURSE "${BLIS_BUILD_DIR}"
+                      "${FETCHCONTENT_BASE_DIR}/blis-patched")
+  if(BLIS_PATCH_SUP_PACKING)
+    file(COPY "${blis_SOURCE_DIR}/" DESTINATION "${_blis_build_source}"
+         PATTERN ".git" EXCLUDE)
+    execute_process(COMMAND
+                    "${BLIS_PATCH_EXECUTABLE}" -p1 -N -i "${_blis_patch}"
+                    WORKING_DIRECTORY "${_blis_build_source}"
+                    RESULT_VARIABLE _blis_patch_result
+                    OUTPUT_VARIABLE _blis_patch_output
+                    ERROR_VARIABLE _blis_patch_output)
+    if(_blis_patch_result)
+      message(FATAL_ERROR
+              "BLIS: ${_blis_patch} does not apply to ${blis_SOURCE_DIR}. If "
+              "that BLIS already has the fix, set BLIS_PATCH_SUP_PACKING to "
+              "OFF.\n${_blis_patch_output}")
+    endif()
+  endif()
   file(WRITE "${BLIS_STAMP_FILE}" "${_blis_stamp}")
 endif()
 
@@ -138,7 +179,7 @@ if(BLIS_FOUND)
   ExternalProject_Add(blis_external
         # Already on disk; the empty commands keep a future GIT_* argument
         # from refetching it.
-        SOURCE_DIR          "${blis_SOURCE_DIR}"
+        SOURCE_DIR          "${_blis_build_source}"
         DOWNLOAD_COMMAND    ""
         UPDATE_COMMAND      ""
         # Set explicitly, or the build tree would land under PREFIX beside
@@ -184,4 +225,5 @@ if(BLIS_FOUND)
   add_dependencies(BLIS::BLIS blis_external)
 endif()
 
-mark_as_advanced(BLIS_MAKE_EXECUTABLE BLIS_INCLUDE_DIR BLIS_LIBRARY)
+mark_as_advanced(BLIS_MAKE_EXECUTABLE BLIS_PATCH_EXECUTABLE BLIS_INCLUDE_DIR
+                 BLIS_LIBRARY)

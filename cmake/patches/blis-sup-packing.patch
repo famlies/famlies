@@ -1,0 +1,51 @@
+Pack along the right dimension on gemm's small-matrix path.
+
+bli_packm_sup asks bli_?packm_sup_var1 and _var2 for row layouts of an m x k
+block, but both step over its k columns, so with BLIS_PACK_A or BLIS_PACK_B on,
+small gemm products are wrong. This restores the row branches that BLIS commit
+a49238e removed. Applies to BLIS 2.1, and to master at 1906115.
+
+--- a/frame/3/bli_l3_sup_packm_var.c
++++ b/frame/3/bli_l3_sup_packm_var.c
+@@ -89,14 +89,14 @@
+ 		bli_toggle_trans( &transc ); \
+ 	} \
+ \
+-	/* Prepare to pack to row-stored column panels. */ \
+-	iter_dim       = n; \
+-	panel_len_full = m; \
+-	panel_len_max  = m_max; \
++	/* Prepare to pack to column-stored row panels. */ \
++	iter_dim       = m; \
++	panel_len_full = n; \
++	panel_len_max  = n_max; \
+ 	panel_dim_max  = pd_p; \
+-	vs_c           = cs_c; \
+-	ldc            = rs_c; \
+-	ldp            = rs_p; \
++	vs_c           = rs_c; \
++	ldc            = cs_c; \
++	ldp            = cs_p; \
+ \
+ 	num_t  dt      = PASTEMAC(ch,type); \
+ 	ukr_t ker_id   = BLIS_PACKM_KER; \
+@@ -328,13 +328,13 @@
+ 		bli_toggle_trans( &transc ); \
+ 	} \
+ \
+-	/* Prepare to pack to a column-stored matrix. */ \
+-	iter_dim       = n; \
+-	vector_len     = m; \
+-	incc           = rs_c; \
+-	ldc            = cs_c; \
++	/* Prepare to pack to a row-stored matrix. */ \
++	iter_dim       = m; \
++	vector_len     = n; \
++	incc           = cs_c; \
++	ldc            = rs_c; \
+ 	incp           = 1; \
+-	ldp            = cs_p; \
++	ldp            = rs_p; \
+ \
+ 	/* Compute the total number of iterations we'll need. */ \
+ 	n_iter = iter_dim; \
